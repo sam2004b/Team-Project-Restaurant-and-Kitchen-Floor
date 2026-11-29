@@ -52,6 +52,19 @@ namespace Restaurant.Api.Data
         public DbSet<KitchenSubmission> KitchenSubmissions =>
             Set<KitchenSubmission>();
 
+        public DbSet<WaiterNotification> WaiterNotifications =>
+            Set<WaiterNotification>();
+
+        public DbSet<OrderChangeAudit> OrderChangeAudits =>
+            Set<OrderChangeAudit>();
+
+        public DbSet<OrderHistoryEvent> OrderHistoryEvents =>
+            Set<OrderHistoryEvent>();
+
+        public DbSet<Bill> Bills => Set<Bill>();
+
+        public DbSet<PaymentRecord> PaymentRecords => Set<PaymentRecord>();
+
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
         {
@@ -144,12 +157,12 @@ namespace Restaurant.Api.Data
             {
                 entity.ToTable("staff_memberships", table =>
                 {
-                    table.HasCheckConstraint(
+                    entity.HasCheckConstraint(
                         "CK_staff_memberships_role",
                         "\"Role\" IN ('Administrator', 'Waiter', " +
                         "'Chef', 'Reception Manager')");
 
-                    table.HasCheckConstraint(
+                    entity.HasCheckConstraint(
                         "CK_staff_memberships_status",
                         "\"Status\" IN ('Active', 'Revoked')");
                 });
@@ -189,16 +202,16 @@ namespace Restaurant.Api.Data
             {
                 entity.ToTable("staff_invitations", table =>
                 {
-                    table.HasCheckConstraint(
+                    entity.HasCheckConstraint(
                         "CK_staff_invitations_email_not_blank",
                         "length(btrim(\"Email\")) > 0");
 
-                    table.HasCheckConstraint(
+                    entity.HasCheckConstraint(
                         "CK_staff_invitations_role",
                         "\"Role\" IN ('Administrator', 'Waiter', " +
                         "'Chef', 'Reception Manager')");
 
-                    table.HasCheckConstraint(
+                    entity.HasCheckConstraint(
                         "CK_staff_invitations_status",
                         "\"Status\" IN ('Pending', 'Accepted', 'Revoked')");
                 });
@@ -331,7 +344,7 @@ namespace Restaurant.Api.Data
             {
                 entity.ToTable("restaurant_settings", table =>
                 {
-                    table.HasCheckConstraint(
+                    entity.HasCheckConstraint(
                         "CK_restaurant_settings_default_seats_positive",
                         "\"DefaultSeatCapacity\" > 0");
                 });
@@ -356,11 +369,11 @@ namespace Restaurant.Api.Data
             {
                 entity.ToTable("dining_tables", table =>
                 {
-                    table.HasCheckConstraint(
+                    entity.HasCheckConstraint(
                         "CK_dining_tables_number_positive",
                         "\"TableNumber\" > 0");
 
-                    table.HasCheckConstraint(
+                    entity.HasCheckConstraint(
                         "CK_dining_tables_seats_positive",
                         "\"SeatCount\" > 0");
                 });
@@ -462,14 +475,17 @@ namespace Restaurant.Api.Data
                 entity.ToTable("orders", table =>
                 {
                     table.HasCheckConstraint("CK_orders_state",
-                        "\"Status\" IN ('Legacy', 'Open', 'Sent', 'Closed')");
+                        "\"Status\" IN ('Legacy', 'Open', 'Sent', 'Closed', 'Cancelled')");
 
                     table.HasCheckConstraint("CK_orders_seat_number",
                         "\"SeatNumber\" IS NULL OR \"SeatNumber\" > 0");
 
+                    // Cancelled orders can be unsent drafts (no SentAtUtc) or
+                    // previously submitted orders (with SentAtUtc).
                     table.HasCheckConstraint("CK_orders_sent_consistency",
                         "(\"Status\" IN ('Sent', 'Closed') AND \"SentAtUtc\" IS NOT NULL) " +
-                        "OR (\"Status\" IN ('Legacy', 'Open') AND \"SentAtUtc\" IS NULL)");
+                        "OR (\"Status\" IN ('Legacy', 'Open') AND \"SentAtUtc\" IS NULL) " +
+                        "OR \"Status\" = 'Cancelled'");
 
                     table.HasCheckConstraint("CK_orders_paid_consistency",
                         "(\"Status\" = 'Closed' AND \"PaidAtUtc\" IS NOT NULL) " +
@@ -533,22 +549,288 @@ namespace Restaurant.Api.Data
                     o.DiningTableId,
                     o.CreatedAtUtc
                 });
+
+                // Chef feed: filter by restaurant and stream orders by send time.
+                // Unlike the active-table index, includes paid/closed orders.
+                entity.HasIndex(o => new
+                {
+                    o.RestaurantId,
+                    o.SentAtUtc,
+                    o.Id
+                })
+                    .HasDatabaseName("IX_orders_restaurant_sent_id")
+                    .HasFilter("\"SentAtUtc\" IS NOT NULL");
+            });
+
+            // S3-US14-T01: audit is separate from mutable order lines.
+            // A line can be removed later without erasing its original details.
+            modelBuilder.Entity<OrderChangeAudit>(entity =>
+            {
+                entity.ToTable("order_change_audits", table =>
+                {
+                    table.HasCheckConstraint("CK_order_change_audits_type",
+                        "\"ChangeType\" IN ('Amended', 'Cancelled')");
+                    table.HasCheckConstraint("CK_order_change_audits_reason",
+                        "length(btrim(\"Reason\")) > 0");
+                    table.HasCheckConstraint("CK_order_change_audits_item",
+                        "\"OrderItemId\" IS NULL OR \"OrderItemId\" > 0");
+                    table.HasCheckConstraint("CK_order_change_audits_snapshots",
+                        "jsonb_typeof(\"BeforeSnapshotJson\") = 'object' " +
+                        "AND ((\"ChangeType\" = 'Amended' AND " +
+                        "\"AfterSnapshotJson\" IS NOT NULL AND " +
+                        "jsonb_typeof(\"AfterSnapshotJson\") = 'object') " +
+                        "OR (\"ChangeType\" = 'Cancelled' AND " +
+                        "\"AfterSnapshotJson\" IS NULL))");
+                });
+
+                entity.HasKey(a => a.Id);
+                entity.Property(a => a.ChangeType).IsRequired().HasMaxLength(16);
+                entity.Property(a => a.Reason).IsRequired().HasMaxLength(500);
+                entity.Property(a => a.ChangedAtUtc).IsRequired();
+                entity.Property(a => a.BeforeSnapshotJson)
+                    .IsRequired().HasColumnType("jsonb");
+                entity.Property(a => a.AfterSnapshotJson).HasColumnType("jsonb");
+
+                // Existing composite alternate key on orders verifies both
+                // restaurant and historical dining table.
+                entity.HasOne(a => a.Order)
+                    .WithMany()
+                    .HasForeignKey(a => new
+                    {
+                        a.RestaurantId, a.DiningTableId, a.OrderId
+                    })
+                    .HasPrincipalKey(o => new
+                    {
+                        o.RestaurantId, o.DiningTableId, o.Id
+                    })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // The actor must be a membership of the same restaurant.
+                entity.HasOne(a => a.ChangedByStaffMembership)
+                    .WithMany()
+                    .HasForeignKey(a => new
+                    {
+                        a.RestaurantId, a.ChangedByStaffMembershipId
+                    })
+                    .HasPrincipalKey(m => new { m.RestaurantId, m.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(a => new
+                {
+                    a.RestaurantId, a.OrderId, a.ChangedAtUtc, a.Id
+                }).HasDatabaseName("IX_order_change_audits_order_history");
+
+                entity.HasIndex(a => new
+                {
+                    a.RestaurantId, a.ChangedByStaffMembershipId, a.ChangedAtUtc
+                }).HasDatabaseName("IX_order_change_audits_actor_history");
+            });
+
+            // S3-US16-T01: general order lifecycle history, separate from
+            // the specialized amendment/cancellation audit in S3-US14-T01.
+            modelBuilder.Entity<OrderHistoryEvent>(entity =>
+            {
+                entity.ToTable("order_history_events", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_order_history_events_type_not_blank",
+                        "length(btrim(\"EventType\")) > 0");
+
+                    table.HasCheckConstraint(
+                        "CK_order_history_events_item_positive",
+                        "\"OrderItemId\" IS NULL OR \"OrderItemId\" > 0");
+
+                    table.HasCheckConstraint(
+                        "CK_order_history_events_values",
+                        "(\"BeforeValueJson\" IS NOT NULL OR \"AfterValueJson\" IS NOT NULL) " +
+                        "AND (\"BeforeValueJson\" IS NULL OR " +
+                        "jsonb_typeof(\"BeforeValueJson\") = 'object') " +
+                        "AND (\"AfterValueJson\" IS NULL OR " +
+                        "jsonb_typeof(\"AfterValueJson\") = 'object')");
+                });
+
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EventType)
+                    .IsRequired().HasMaxLength(64);
+                entity.Property(e => e.OccurredAtUtc).IsRequired();
+                entity.Property(e => e.BeforeValueJson).HasColumnType("jsonb");
+                entity.Property(e => e.AfterValueJson).HasColumnType("jsonb");
+
+                // Restaurant and table must match the historical order.
+                entity.HasOne(e => e.Order)
+                    .WithMany()
+                    .HasForeignKey(e => new
+                    {
+                        e.RestaurantId, e.DiningTableId, e.OrderId
+                    })
+                    .HasPrincipalKey(o => new
+                    {
+                        o.RestaurantId, o.DiningTableId, o.Id
+                    })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // The actor must belong to the same restaurant.
+                entity.HasOne(e => e.ActorStaffMembership)
+                    .WithMany()
+                    .HasForeignKey(e => new
+                    {
+                        e.RestaurantId, e.ActorStaffMembershipId
+                    })
+                    .HasPrincipalKey(m => new { m.RestaurantId, m.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // History by order and by actor, always restaurant-scoped.
+                entity.HasIndex(e => new
+                {
+                    e.RestaurantId, e.OrderId, e.OccurredAtUtc, e.Id
+                }).HasDatabaseName("IX_order_history_events_order_timeline");
+
+                entity.HasIndex(e => new
+                {
+                    e.RestaurantId, e.ActorStaffMembershipId, e.OccurredAtUtc
+                }).HasDatabaseName("IX_order_history_events_actor_timeline");
+            });
+
+            // S3-US15-T01: one durable bill per order (NOT per table).
+            modelBuilder.Entity<Bill>(entity =>
+            {
+                entity.ToTable("bills", table =>
+                {
+                    table.HasCheckConstraint("CK_bills_amounts_nonnegative",
+                        "\"SubtotalAmount\" >= 0 AND \"TaxAmount\" >= 0 AND " +
+                        "\"DiscountAmount\" >= 0 AND \"TotalAmount\" >= 0");
+                    table.HasCheckConstraint("CK_bills_total_consistency",
+                        "\"TotalAmount\" = \"SubtotalAmount\" + \"TaxAmount\" - \"DiscountAmount\" " +
+                        "AND \"DiscountAmount\" <= \"SubtotalAmount\" + \"TaxAmount\"");
+                    table.HasCheckConstraint("CK_bills_currency_code",
+                        "\"CurrencyCode\" ~ '^[A-Z]{3}$'");
+                });
+
+                entity.HasKey(b => b.Id);
+                entity.Property(b => b.CurrencyCode).IsRequired().HasMaxLength(3);
+                entity.Property(b => b.SubtotalAmount).HasPrecision(12, 2);
+                entity.Property(b => b.TaxAmount).HasPrecision(12, 2).HasDefaultValue(0m);
+                entity.Property(b => b.DiscountAmount).HasPrecision(12, 2).HasDefaultValue(0m);
+                entity.Property(b => b.TotalAmount).HasPrecision(12, 2);
+                entity.Property(b => b.CreatedAtUtc).IsRequired();
+
+                // Tenant AND table must match the parent order.
+                entity.HasOne(b => b.Order)
+                    .WithMany()
+                    .HasForeignKey(b => new { b.RestaurantId, b.DiningTableId, b.OrderId })
+                    .HasPrincipalKey(o => new { o.RestaurantId, o.DiningTableId, o.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(b => new { b.RestaurantId, b.OrderId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_bills_restaurant_order");
+                entity.HasIndex(b => new { b.RestaurantId, b.DiningTableId, b.CreatedAtUtc })
+                    .HasDatabaseName("IX_bills_restaurant_table_created");
+            });
+
+            // Payments are append-only events, including any refund entries.
+            modelBuilder.Entity<PaymentRecord>(entity =>
+            {
+                entity.ToTable("payment_records", table =>
+                {
+                    table.HasCheckConstraint("CK_payment_records_amount_positive",
+                        "\"Amount\" > 0");
+                    table.HasCheckConstraint("CK_payment_records_kind",
+                        "\"Kind\" IN ('Payment', 'Refund')");
+                    table.HasCheckConstraint("CK_payment_records_method",
+                        "\"Method\" IN ('Cash', 'Card', 'Other')");
+                    table.HasCheckConstraint("CK_payment_records_reference",
+                        "\"ExternalReference\" IS NULL OR length(btrim(\"ExternalReference\")) > 0");
+                });
+
+                entity.HasKey(p => p.Id);
+                entity.Property(p => p.Kind).IsRequired().HasMaxLength(16);
+                entity.Property(p => p.Method).IsRequired().HasMaxLength(16);
+                entity.Property(p => p.Amount).HasPrecision(12, 2);
+                entity.Property(p => p.ExternalReference).HasMaxLength(120);
+                entity.Property(p => p.RecordedAtUtc).IsRequired();
+
+                // Financial records can only attach to a bill from the same restaurant.
+                entity.HasOne(p => p.Bill)
+                    .WithMany(b => b.Payments)
+                    .HasForeignKey(p => new { p.RestaurantId, p.BillId })
+                    .HasPrincipalKey(b => new { b.RestaurantId, b.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // Actor must also belong to the same restaurant.
+                entity.HasOne(p => p.RecordedByStaffMembership)
+                    .WithMany()
+                    .HasForeignKey(p => new { p.RestaurantId, p.RecordedByStaffMembershipId })
+                    .HasPrincipalKey(m => new { m.RestaurantId, m.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(p => new { p.RestaurantId, p.BillId, p.RecordedAtUtc, p.Id })
+                    .HasDatabaseName("IX_payment_records_bill_history");
+                entity.HasIndex(p => new { p.RestaurantId, p.ExternalReference })
+                    .IsUnique()
+                    .HasFilter("\"ExternalReference\" IS NOT NULL")
+                    .HasDatabaseName("UX_payment_records_external_reference");
             });
 
             modelBuilder.Entity<RestaurantOrderItem>(entity =>
             {
                 entity.ToTable("order_items", table =>
                 {
-                    table.HasCheckConstraint("CK_order_items_quantity_positive",
+                    entity.HasCheckConstraint("CK_order_items_quantity_positive",
                         "\"Quantity\" > 0");
 
-                    table.HasCheckConstraint("CK_order_items_price_positive",
+                    entity.HasCheckConstraint("CK_order_items_price_positive",
                         "\"UnitPriceSnapshot\" > 0");
+
+                    entity.HasCheckConstraint("CK_order_items_sequence_positive",
+                        "\"SequenceNumber\" > 0");
+
+                    entity.HasCheckConstraint("CK_order_items_service_status",
+                        "\"ServiceStatus\" IN ('Unserved', 'Served')");
+
+                    // Only ready, submitted lines can be served.
+                    table.HasCheckConstraint("CK_order_items_service_consistency",
+                        "(\"ServiceStatus\" = 'Unserved' AND \"ServedAtUtc\" IS NULL) " +
+                        "OR (\"ServiceStatus\" = 'Served' AND \"ServedAtUtc\" IS NOT NULL " +
+                        "AND \"PreparationStatus\" = 'Ready' " +
+                        "AND \"KitchenSubmissionId\" IS NOT NULL " +
+                        "AND \"ReadyAtUtc\" IS NOT NULL " +
+                        "AND \"ServedAtUtc\" >= \"ReadyAtUtc\")");
+
+                    table.HasCheckConstraint("CK_order_items_preparation_status",
+                        "\"PreparationStatus\" IN ('Pending', 'Preparing', 'Ready')");
+
+                    // Draft items must not show kitchen progress.
+                    table.HasCheckConstraint("CK_order_items_preparation_requires_submission",
+                        "\"KitchenSubmissionId\" IS NOT NULL " +
+                        "OR \"PreparationStatus\" = 'Pending'");
+
+                    // Timestamp requirements are checked per line, not per order.
+                    table.HasCheckConstraint("CK_order_items_preparation_timestamps",
+                        "(\"PreparationStatus\" = 'Pending' AND " +
+                        "\"PreparationStartedAtUtc\" IS NULL AND \"ReadyAtUtc\" IS NULL) " +
+                        "OR (\"PreparationStatus\" = 'Preparing' AND " +
+                        "\"PreparationStartedAtUtc\" IS NOT NULL AND \"ReadyAtUtc\" IS NULL) " +
+                        "OR (\"PreparationStatus\" = 'Ready' AND " +
+                        "\"PreparationStartedAtUtc\" IS NOT NULL AND \"ReadyAtUtc\" IS NOT NULL " +
+                        "AND \"ReadyAtUtc\" >= \"PreparationStartedAtUtc\")");
                 });
 
                 entity.HasKey(i => i.Id);
 
                 entity.Property(i => i.Quantity).IsRequired();
+                entity.Property(i => i.SequenceNumber).IsRequired();
+                entity.Property(i => i.PreparationStatus)
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasDefaultValue(DishPreparationStates.Pending);
+                entity.Property(i => i.PreparationStartedAtUtc);
+                entity.Property(i => i.ReadyAtUtc);
+                entity.Property(i => i.ServiceStatus)
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasDefaultValue(DishServiceStates.Unserved);
+                entity.Property(i => i.ServedAtUtc);
                 entity.Property(i => i.SpecialRequest).HasMaxLength(500);
 
                 entity.Property(i => i.DishNameSnapshot)
@@ -570,35 +852,112 @@ namespace Restaurant.Api.Data
                     .HasForeignKey(i => i.DishId)
                     .OnDelete(DeleteBehavior.Restrict);
 
+                // A submitted line can reference only a batch of the SAME
+                // order; this also prevents cross-restaurant ticket mixing.
                 entity.HasOne(i => i.KitchenSubmission)
                     .WithMany(s => s.Items)
-                    .HasForeignKey(i => i.KitchenSubmissionId)
+                    .HasForeignKey(i => new { i.OrderId, i.KitchenSubmissionId })
+                    .HasPrincipalKey(s => new { s.OrderId, s.Id })
                     .OnDelete(DeleteBehavior.Restrict);
 
                 entity.HasIndex(i => i.OrderId);
                 entity.HasIndex(i => i.DishId);
-                entity.HasIndex(i => i.KitchenSubmissionId);
+                entity.HasIndex(i => new { i.OrderId, i.KitchenSubmissionId });
+                entity.HasIndex(i => new { i.OrderId, i.SequenceNumber })
+                    .IsUnique()
+                    .HasDatabaseName("UX_order_items_order_sequence");
             });
 
             modelBuilder.Entity<KitchenSubmission>(entity =>
             {
-                entity.ToTable("kitchen_submissions");
+                entity.ToTable("kitchen_submissions", table =>
+                {
+                    table.HasCheckConstraint("CK_kitchen_submissions_sequence_positive",
+                        "\"SequenceNumber\" > 0");
+                });
 
                 entity.HasKey(s => s.Id);
+                entity.Property(s => s.RestaurantId).IsRequired();
+                entity.Property(s => s.SequenceNumber).IsRequired();
+                entity.Property(s => s.SentAtUtc).IsRequired();
 
-                entity.Property(s => s.SentAtUtc)
-                    .IsRequired();
-
+                // Tenant-safe composite FK, backed by a unique alternate key.
                 entity.HasOne(s => s.Order)
                     .WithMany(o => o.KitchenSubmissions)
-                    .HasForeignKey(s => s.OrderId)
+                    .HasForeignKey(s => new { s.RestaurantId, s.OrderId })
+                    .HasPrincipalKey(o => new { o.RestaurantId, o.Id })
                     .OnDelete(DeleteBehavior.Cascade);
 
-                entity.HasIndex(s => new
+                entity.HasIndex(s => new { s.OrderId, s.SequenceNumber })
+                    .IsUnique()
+                    .HasDatabaseName("UX_kitchen_submissions_order_sequence");
+
+                // Efficient ordered feed for a single restaurant.
+                entity.HasIndex(s => new { s.RestaurantId, s.SentAtUtc, s.Id })
+                    .HasDatabaseName("IX_kitchen_submissions_restaurant_sent_id");
+            });
+
+            // S3-US13-T01: persistent unread/read notifications per waiter + dish.
+            modelBuilder.Entity<WaiterNotification>(entity =>
+            {
+                entity.ToTable("waiter_notifications", table =>
                 {
-                    s.OrderId,
-                    s.SentAtUtc
+                    entity.HasCheckConstraint("CK_waiter_notifications_read_after_created",
+                        "\"ReadAtUtc\" IS NULL OR \"ReadAtUtc\" >= \"CreatedAtUtc\"");
                 });
+
+                entity.HasKey(n => n.Id);
+                entity.Property(n => n.CreatedAtUtc).IsRequired();
+                entity.Property(n => n.ReadAtUtc);
+                entity.Ignore(n => n.IsRead);
+
+                // This composite FK guarantees both restaurant AND table match
+                // the parent order; using two independent FKs is insufficient.
+                entity.HasOne(n => n.Order)
+                    .WithMany()
+                    .HasForeignKey(n => new
+                    {
+                        n.RestaurantId, n.DiningTableId, n.OrderId
+                    })
+                    .HasPrincipalKey(o => new
+                    {
+                        o.RestaurantId, o.DiningTableId, o.Id
+                    })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // Every notification references a dish belonging to THAT order.
+                entity.HasOne(n => n.OrderItem)
+                    .WithMany()
+                    .HasForeignKey(n => new { n.OrderId, n.OrderItemId })
+                    .HasPrincipalKey(i => new { i.OrderId, i.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // Recipient must be a membership in the SAME restaurant.
+                // Role/active assignment is validated by the later write API.
+                entity.HasOne(n => n.WaiterStaffMembership)
+                    .WithMany()
+                    .HasForeignKey(n => new
+                    {
+                        n.RestaurantId, n.WaiterStaffMembershipId
+                    })
+                    .HasPrincipalKey(m => new { m.RestaurantId, m.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // Repeated readiness updates must not create duplicates.
+                // Reassignment may create one new entry for another waiter.
+                entity.HasIndex(n => new { n.OrderItemId, n.WaiterStaffMembershipId })
+                    .IsUnique()
+                    .HasDatabaseName("UX_waiter_notifications_item_waiter");
+
+                // Fast tenant-scoped unread inbox; historic/read rows remain
+                // available through the existing key FKs.
+                entity.HasIndex(n => new
+                {
+                    n.RestaurantId, n.WaiterStaffMembershipId,
+                    n.CreatedAtUtc, n.Id
+                })
+                    .HasFilter("\"ReadAtUtc\" IS NULL")
+                    .HasDatabaseName("IX_waiter_notifications_unread_inbox");
             });
         }
     }

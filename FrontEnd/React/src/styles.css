@@ -1121,6 +1121,33 @@ button {
   opacity: 0.6;
 }
 
+.order-cancel-button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #d9aaa2;
+  border-radius: 8px;
+  background: #fff6f4;
+  color: #934638;
+  font-weight: 700;
+}
+
+.order-cancel-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.order-field-error {
+  color: #a33f32;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.order-item input[aria-invalid="true"] {
+  border-color: #b84b3d;
+  box-shadow: 0 0 0 2px rgb(184 75 61 / 10%);
+}
+
 .order-add-form {
   display: grid;
   grid-template-columns: minmax(180px, 2fr) minmax(90px, 0.7fr) minmax(180px, 1.5fr) auto;
@@ -1212,6 +1239,7 @@ button {
 
 .kitchen-order-items li {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 14px;
 }
@@ -1219,6 +1247,57 @@ button {
 .kitchen-order-items p {
   margin: 5px 0 0;
   color: var(--text-soft);
+}
+
+.kitchen-item-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kitchen-preparation-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: #edf0e9;
+  color: #5d6f64;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.kitchen-preparation-status.status-preparing {
+  background: #fff0cf;
+  color: #9a6415;
+}
+
+.kitchen-preparation-status.status-ready {
+  background: #dfeade;
+  color: #26734f;
+}
+
+.kitchen-status-button {
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid #234d42;
+  border-radius: 8px;
+  background: #234d42;
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.kitchen-status-button.ready {
+  border-color: #26734f;
+  background: #26734f;
+}
+
+.kitchen-status-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .kitchen-order-total {
@@ -2845,6 +2924,34 @@ select:focus-visible {
   font-size: 0.74rem;
 }
 
+.staff-local-invitation {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 8px;
+  min-width: 0;
+}
+
+.staff-local-invitation p {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.staff-local-invitation input {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid #dcded8;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.staff-local-invitation button {
+  justify-self: start;
+}
+
 .staff-invitation-result a,
 .staff-text-button,
 .staff-page-back a,
@@ -2872,6 +2979,7 @@ select:focus-visible {
 
 .staff-table {
   width: 100%;
+  min-width: 720px;
   border-collapse: collapse;
   text-align: left;
 }
@@ -2909,7 +3017,10 @@ select:focus-visible {
 }
 
 .staff-role-control select {
+  min-width: 0;
   min-height: 32px;
+  width: auto;
+  flex: 1 1 130px;
   font-size: 0.7rem;
 }
 
@@ -3048,6 +3159,11 @@ select:focus-visible {
     align-items: flex-start;
     flex-direction: column;
     gap: 3px;
+  }
+
+  .staff-role-control select {
+    width: 100%;
+    flex: none;
   }
 
   .staff-accept-page .staff-card {
@@ -3492,10 +3608,9 @@ select:focus-visible {
     padding: 14px;
   }
 
-  .settings-page-error {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+ .settings-page-error {
+  align-items: flex-start;
+  flex-direction: column;
   color: #a94731;
 }
 
@@ -4449,5 +4564,746 @@ select:focus-visible {
   .admin-saved-details {
     flex-direction: column;
     padding: 18px 12px;
+  }
+}
+
+/* Kitchen queue dashboard */
+.kitchen-workspace {
+  width: 100%;
+  max-width: 1440px;
+  gap: 20px;
+}
+
+.kitchen-queue-summary {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 16px 20px;
+  border: 1px solid #e8e7e1;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.kitchen-queue-summary > div {
+  display: grid;
+  gap: 2px;
+}
+
+.kitchen-queue-summary > div strong {
+  color: var(--green);
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+
+.kitchen-queue-summary > div span,
+.kitchen-live-indicator {
+  color: var(--text-soft);
+  font-size: 0.78rem;
+}
+
+.kitchen-live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.kitchen-live-indicator i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #32966a;
+  box-shadow: 0 0 0 3px #e4f3e9;
+}
+
+.kitchen-table-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.kitchen-table-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.kitchen-table-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 18px 12px;
+}
+
+.kitchen-table-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.kitchen-table-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 10px;
+  background: #eaf3ed;
+  color: #1e503f;
+  font-weight: 800;
+}
+
+.kitchen-table-title .eyebrow {
+  margin: 0 0 3px;
+  color: var(--text-soft);
+  font-size: 0.62rem;
+}
+
+.kitchen-table-title h2 {
+  margin: 0;
+  color: var(--green);
+  font-size: 1.15rem;
+}
+
+.kitchen-table-count {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #edf5ef;
+  color: #26734f;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.kitchen-table-meta {
+  display: flex;
+  gap: 14px;
+  padding: 0 18px 14px;
+  color: var(--text-soft);
+  font-size: 0.75rem;
+}
+
+.kitchen-ticket {
+  margin: 0 12px 12px;
+  border: 1px solid #e9e8e2;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.kitchen-ticket-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #f7f8f5;
+  border-bottom: 1px solid #e9e8e2;
+}
+
+.kitchen-ticket-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.kitchen-ticket-heading strong {
+  color: #304b3e;
+  font-size: 0.8rem;
+}
+
+.kitchen-ticket-heading span,
+.kitchen-ticket-heading time {
+  color: var(--text-soft);
+  font-size: 0.72rem;
+}
+
+.kitchen-preparation-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: preparation;
+}
+
+.kitchen-preparation-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 12px;
+  border-bottom: 1px solid #f0efeb;
+}
+
+.kitchen-preparation-item:last-child {
+  border-bottom: 0;
+}
+
+.kitchen-sequence-number {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 25px;
+  place-items: center;
+  border-radius: 7px;
+  background: #edf3ef;
+  color: #285b45;
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+
+.kitchen-dish-details {
+  min-width: 0;
+  flex: 1;
+}
+
+.kitchen-dish-name-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kitchen-dish-name-row strong {
+  color: #263b31;
+  font-size: 0.86rem;
+}
+
+.kitchen-dish-quantity {
+  color: #285b45;
+  font-size: 0.82rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.kitchen-special-request {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-left: 3px solid #e6a34d;
+  border-radius: 0 6px 6px 0;
+  background: #fff5e7;
+}
+
+.kitchen-special-request span {
+  color: #93601f;
+  font-size: 0.65rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kitchen-special-request p {
+  margin: 3px 0 0;
+  color: #684b2b;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.order-state-card,
+.kitchen-loading-card {
+  display: flex;
+  min-height: 260px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.order-state-card h2 {
+  margin: 2px 0 0;
+  color: var(--green);
+  font-size: 1.15rem;
+}
+
+.order-state-card .staff-help,
+.kitchen-loading-card > span:last-child {
+  max-width: 440px;
+  margin: 0 0 8px;
+  color: var(--text-soft);
+  font-size: 0.86rem;
+}
+
+.order-state-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff3e7;
+  color: #a86a25;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.order-state-icon-success {
+  background: #e8f4eb;
+  color: #2d8055;
+}
+
+.kitchen-loading-card .admin-spinner {
+  margin-bottom: 4px;
+}
+
+.kitchen-loading-card strong {
+  color: var(--green);
+}
+
+@media (max-width: 760px) {
+  .kitchen-queue-summary {
+    flex-wrap: wrap;
+    gap: 16px 24px;
+  }
+
+  .kitchen-live-indicator {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .kitchen-table-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kitchen-workspace .admin-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .kitchen-workspace .workspace-session-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+}
+
+/* Chef Kitchen Queue: use the shared StaffWorkspaceLayout sidebar only. */
+.staff-workspace-content > .kitchen-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  margin: 0;
+  padding: 26px 32px 40px;
+  box-sizing: border-box;
+  background: #f8f7f3;
+}
+
+.staff-workspace-content > .kitchen-workspace .admin-header {
+  align-items: flex-start;
+  margin: 0;
+  gap: 20px;
+}
+
+.staff-workspace-content > .kitchen-workspace .admin-header h1 {
+  margin: 4px 0 5px;
+  font-size: clamp(1.8rem, 2.3vw, 2.2rem);
+  line-height: 1.12;
+}
+
+.staff-workspace-content > .kitchen-workspace .admin-header .subtitle {
+  margin-top: 6px;
+  font-size: 0.88rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-queue-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(190px, auto);
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid #e6e9e3;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-queue-summary > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 10px;
+  border-right: 1px solid #edf0eb;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-queue-summary > div strong {
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-queue-summary > div span {
+  font-size: 0.73rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-live-indicator {
+  justify-self: end;
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-table-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-table-card {
+  min-width: 0;
+  padding: 0;
+  border: 1px solid #e4e8e2;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 2px 7px rgba(24, 55, 41, 0.035);
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-table-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 13px 9px;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-table-title {
+  gap: 0;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-table-title h2 {
+  margin: 2px 0 0;
+  font-size: 1rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-table-meta {
+  gap: 12px;
+  padding: 0 13px 10px;
+  font-size: 0.69rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-ticket {
+  margin: 0 9px 9px;
+  border-radius: 8px;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-ticket-heading {
+  padding: 8px 9px;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-ticket-heading strong,
+.staff-workspace-content > .kitchen-workspace .kitchen-ticket-heading span,
+.staff-workspace-content > .kitchen-workspace .kitchen-ticket-heading time {
+  font-size: 0.69rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-preparation-list {
+  gap: 6px;
+  padding: 8px;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-preparation-item {
+  gap: 8px;
+  padding: 8px;
+  border-radius: 7px;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-sequence-number {
+  width: 22px;
+  height: 22px;
+  flex-basis: 22px;
+  font-size: 0.65rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-dish-name-row strong {
+  font-size: 0.76rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-dish-quantity {
+  font-size: 0.7rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-preparation-status {
+  padding: 4px 8px;
+  font-size: 0.64rem;
+}
+
+.staff-workspace-content > .kitchen-workspace .kitchen-status-button {
+  min-height: 29px;
+  padding: 0 9px;
+  font-size: 0.66rem;
+}
+
+@media (max-width: 1100px) {
+  .staff-workspace-content > .kitchen-workspace .kitchen-table-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .staff-workspace-content > .kitchen-workspace .kitchen-queue-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .staff-workspace-content > .kitchen-workspace .kitchen-live-indicator {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+@media (max-width: 760px) {
+  .staff-workspace-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .staff-workspace-content {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .staff-workspace-content > .kitchen-workspace {
+    padding: 20px 14px 30px;
+  }
+
+  .staff-workspace-content > .kitchen-workspace .admin-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .staff-workspace-content > .kitchen-workspace .workspace-session-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .staff-workspace-content > .kitchen-workspace .kitchen-queue-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .staff-workspace-content > .kitchen-workspace .kitchen-queue-summary > div {
+    border-right: 0;
+  }
+
+  .staff-workspace-content > .kitchen-workspace .kitchen-table-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Waiter ready-dish inbox (S3-US13-T05) */
+.waiter-ready-inbox {
+  margin-bottom: 20px;
+}
+.waiter-ready-inbox .staff-card-heading {
+  align-items: center;
+}
+.waiter-notification-list {
+  display: grid;
+  gap: 10px;
+}
+.waiter-notification {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid #dce8e2;
+  border-left: 4px solid #c28a43;
+  border-radius: 12px;
+  background: #fff;
+}
+.waiter-notification.served {
+  border-left-color: #28724f;
+  background: #f5faf7;
+}
+.waiter-notification-main {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.waiter-notification-main strong {
+  color: #173e30;
+  font-size: 15px;
+}
+.waiter-notification-table {
+  color: #547166;
+  font-size: 13px;
+}
+.waiter-notification-main time {
+  color: #7d9187;
+  font-size: 12px;
+}
+.waiter-notification-status {
+  width: fit-content;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.waiter-notification-status.ready {
+  background: #fff2dc;
+  color: #8d5a16;
+}
+.waiter-notification-status.served {
+  background: #e3f2e8;
+  color: #236746;
+}
+.waiter-notification-empty,
+.waiter-notification-loading {
+  min-height: 100px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-direction: column;
+  color: #668075;
+  background: #f7faf8;
+  border: 1px dashed #d6e4dc;
+  border-radius: 12px;
+  text-align: center;
+  padding: 18px;
+}
+.waiter-notification-empty strong {
+  color: #20513b;
+}
+.waiter-ready-toast {
+  position: fixed;
+  z-index: 30;
+  right: 24px;
+  bottom: 24px;
+  width: min(360px, calc(100vw - 32px));
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  background: #ffffff;
+  border: 1px solid #d6e7dc;
+  border-left: 4px solid #28724f;
+  border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(18, 49, 36, .18);
+}
+.waiter-ready-toast > div {
+  display: grid;
+  gap: 4px;
+}
+.waiter-ready-toast strong {
+  color: #183f30;
+  font-size: 15px;
+}
+.waiter-ready-toast span:last-child {
+  color: #637a6d;
+  font-size: 13px;
+}
+.waiter-toast-kicker {
+  color: #28724f !important;
+  text-transform: uppercase;
+  font-size: 10px !important;
+  font-weight: 800;
+  letter-spacing: .08em;
+}
+.waiter-ready-toast button {
+  border: 0;
+  background: transparent;
+  color: #6b8175;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+@media (max-width: 620px) {
+  .waiter-notification {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .waiter-notification .kitchen-status-button {
+    width: 100%;
+  }
+  .waiter-ready-toast {
+    right: 16px;
+    bottom: 16px;
+  }
+}
+
+.restaurant-configuration-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid #e4e9e3;
+  border-radius: 12px;
+  background: #f0f3ef;
+}
+
+.restaurant-configuration-tabs button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #53665b;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.restaurant-configuration-tabs button:hover {
+  background: #fff;
+  color: var(--green);
+}
+
+.restaurant-configuration-tabs button.active {
+  border-color: #dce7dd;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(27, 55, 39, 0.08);
+  color: var(--green);
+}
+
+.restaurant-configuration-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.restaurant-configuration-summary article {
+  display: grid;
+  min-width: 0;
+  min-height: 84px;
+  align-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid #e4e9e3;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(27, 55, 39, 0.035);
+}
+
+.restaurant-configuration-summary span {
+  color: #65756a;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.restaurant-configuration-summary strong {
+  color: var(--green);
+  font-size: 1.45rem;
+  line-height: 1;
+}
+
+@media (max-width: 520px) {
+  .restaurant-configuration-header {
+    flex-direction: column;
+  }
+
+  .restaurant-configuration-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .restaurant-configuration-tabs button {
+    flex: 0 0 auto;
+  }
+
+  .restaurant-configuration-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .restaurant-configuration-summary article {
+    min-height: 64px;
   }
 }

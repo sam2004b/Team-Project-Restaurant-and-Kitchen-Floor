@@ -13,6 +13,9 @@ public sealed class AddOrderItemRequest
 
     [MaxLength(500)]
     public string? SpecialRequest { get; set; }
+
+    [Required, StringLength(500, MinimumLength = 1)]
+    public string Reason { get; set; } = string.Empty;
 }
 
 public sealed class UpdateOrderItemRequest
@@ -22,6 +25,23 @@ public sealed class UpdateOrderItemRequest
 
     [MaxLength(500)]
     public string? SpecialRequest { get; set; }
+
+    [Required, StringLength(500, MinimumLength = 1)]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public sealed class RemoveOrderItemRequest
+{
+    [Required, StringLength(500, MinimumLength = 1)]
+    public string Reason { get; set; } = string.Empty;
+}
+
+public sealed class CancelOrderRequest
+{
+    public bool Confirm { get; set; }
+
+    [Required, StringLength(500, MinimumLength = 1)]
+    public string Reason { get; set; } = string.Empty;
 }
 
 public sealed record OrderItemDetailsDto(
@@ -31,7 +51,12 @@ public sealed record OrderItemDetailsDto(
     decimal UnitPrice,
     int Quantity,
     string? SpecialRequest,
-    int? KitchenSubmissionId = null);
+    int? KitchenSubmissionId = null,
+    string PreparationStatus = "New",
+    DateTime? PreparationStartedAtUtc = null,
+    DateTime? ReadyAtUtc = null,
+    string ServiceStatus = "Unserved",
+    DateTime? ServedAtUtc = null);
 
 public sealed record OrderDetailsDto(
     int Id,
@@ -53,4 +78,6 @@ public sealed record KitchenSubmissionDto(
     DateTime SentAtUtc,
     IReadOnlyList<OrderItemDetailsDto> Items,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    int? SeatNumber = null);
+    int? SeatNumber = null,
+    // Public number configured by the restaurant administrator (not the PK).
+    int? TableNumber = null);

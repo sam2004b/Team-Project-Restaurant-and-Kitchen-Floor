@@ -99,6 +99,10 @@ builder.Services.AddScoped<
     IMenuUpdateNotifier,
     SignalRMenuUpdateNotifier>();
 
+builder.Services.AddScoped<
+    IKitchenUpdateNotifier,
+    SignalRKitchenUpdateNotifier>();
+
 
 builder.Services.AddScoped<
     IDishAvailabilityService,
@@ -110,6 +114,8 @@ builder.Services.AddScoped<
 // S2-US12-T01: DB-backed order draft and send-state persistence.
 builder.Services.AddScoped<OrderDraftPersistenceService>();
 builder.Services.AddScoped<OrderDetailsQueryService>();
+builder.Services.AddScoped<OrderHistoryQueryService>();
+builder.Services.AddScoped<Restaurant.Api.Services.Billing.WaiterBillingService>();
 
 
 builder.Services.AddEndpointsApiExplorer();
@@ -252,6 +258,7 @@ app.UseAuthorization();
 app.MapControllers();
 
 app.MapHub<MenuHub>("/hubs/menu");
+app.MapHub<KitchenHub>("/hubs/kitchen");
 
 
 app.MapGet("/health", () => Results.Ok(new

@@ -194,6 +194,11 @@ export interface OrderItemDetailsResponse {
     quantity: number;
     specialRequest: string | null;
     kitchenSubmissionId: number | null;
+    preparationStatus: "New" | "Preparing" | "Ready";
+    preparationStartedAtUtc: string | null;
+    readyAtUtc: string | null;
+    serviceStatus: "Unserved" | "Served";
+    servedAtUtc: string | null;
 }
 
 export interface OrderDetailsResponse {
@@ -204,6 +209,7 @@ export interface OrderDetailsResponse {
     status: "Open" | "Sent" | "Closed" | "Legacy";
     createdAtUtc: string;
     sentAtUtc: string | null;
+    paidAtUtc?: string | null;
     items: OrderItemDetailsResponse[];
     seatNumber: number | null;
 }
@@ -219,10 +225,53 @@ export interface KitchenSubmissionResponse {
     id: number;
     orderId: number;
     diningTableId: number;
+    // Public table number configured by Admin; differs from diningTableId.
+    tableNumber?: number | null;
     sentAtUtc: string;
     items: OrderItemDetailsResponse[];
     seatNumber: number | null;
 }
+
+export interface WaiterNotificationResponse {
+    id: number;
+    orderId: number;
+    orderItemId: number;
+    createdAtUtc: string;
+    isRead: boolean;
+    readAtUtc: string | null;
+    dishName: string;
+    quantity: number;
+    tableNumber: number;
+    diningTableId: number;
+    preparationStatus: "New" | "Preparing" | "Ready";
+    serviceStatus: "Unserved" | "Served";
+}
+
+
+export interface MarkServedResponse {
+    id: number;
+    orderId: number;
+    dishId: number;
+    dishName: string;
+    tableNumber: number;
+    serviceStatus: "Served";
+    servedAtUtc: string;
+}
+
+
+export function getWaiterNotifications(): Promise<WaiterNotificationResponse[]> {
+    return apiRequest<WaiterNotificationResponse[]>("/waiter/notifications", {
+        cache: "no-store",
+    });
+}
+
+
+export function markWaiterItemServed(orderItemId: number): Promise<MarkServedResponse> {
+    return apiRequest<MarkServedResponse>(`/waiter/orders/items/${orderItemId}/served`, {
+        method: "PATCH",
+    });
+}
+
 
 export interface WaiterOrderHistoryEntry {
     id: number;
@@ -271,11 +320,13 @@ export function addOrderItem(
     dishId: number,
     quantity: number,
     specialRequest: string,
+    reason: string,
 ): Promise<{ orderId: number; itemId: number }> {
     return apiSend(`/waiter/orders/${orderId}/items`, "POST", {
         dishId,
         quantity,
         specialRequest,
+        reason,
     });
 }
 
@@ -284,16 +335,34 @@ export function updateOrderItem(
     itemId: number,
     quantity: number,
     specialRequest: string,
+    reason: string,
 ): Promise<{ orderId: number; itemId: number; updated: boolean }> {
     return apiSend(`/waiter/orders/${orderId}/items/${itemId}`, "PUT", {
         quantity,
         specialRequest,
+        reason,
     });
 }
 
-export function removeOrderItem(orderId: number, itemId: number): Promise<void> {
-    return apiRequest<void>(`/waiter/orders/${orderId}/items/${itemId}`, {
-        method: "DELETE",
+export function removeOrderItem(orderId: number, itemId: number, reason: string): Promise<void> {
+    return apiSend(`/waiter/orders/${orderId}/items/${itemId}`, "DELETE", {
+        reason,
+    });
+}
+
+export interface CancelOrderResponse {
+    orderId: number;
+    status: "Cancelled";
+}
+
+export function cancelWaiterOrder(
+    orderId: number,
+    confirm: boolean,
+    reason: string,
+): Promise<CancelOrderResponse> {
+    return apiSend<CancelOrderResponse>(`/waiter/orders/${orderId}/cancel`, "POST", {
+        confirm,
+        reason,
     });
 }
 
@@ -307,6 +376,31 @@ export function getKitchenOrders(): Promise<KitchenSubmissionResponse[]> {
     return apiRequest<KitchenSubmissionResponse[]>("/chef/orders/submissions", {
         cache: "no-store",
     });
+}
+
+export interface KitchenItemStatusUpdateResponse {
+    id: number;
+    orderId: number;
+    dishId: number;
+    status: "Preparing" | "Ready";
+    preparationStartedAtUtc: string | null;
+    readyAtUtc: string | null;
+}
+
+export function updateKitchenItemStatus(
+    orderItemId: number,
+    status: "Preparing" | "Ready",
+): Promise<KitchenItemStatusUpdateResponse> {
+    return apiRequest<KitchenItemStatusUpdateResponse>(
+        `/chef/orders/items/${orderItemId}/status`,
+        {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ status }),
+        },
+    );
 }
 
 export function getWaiterOrderSubmissions(orderId: number): Promise<KitchenSubmissionResponse[]> {
@@ -605,7 +699,7 @@ export async function uploadDishImage(
 
 async function apiSend<T>(
     path: string,
-    method: "POST" | "PUT",
+    method: "POST" | "PUT" | "DELETE",
     body: unknown,
 ): Promise<T> {
     return apiRequest<T>(path, {
@@ -710,3 +804,186 @@ export interface ApiHealth {
 export function getApiHealth(): Promise<ApiHealth> {
     return apiGet<ApiHealth>("/health");
 }
+
+// Restaurant-scoped history endpoints. The backend permits Administrator
+// access to all orders and waiter access only to their own/assigned orders.
+export interface OrderHistorySummaryEntry {
+    id: number;
+    diningTableId: number;
+    tableNumber: number;
+    seatNumber: number | null;
+    status: string;
+    createdByStaffMembershipId: number;
+    createdByStaffName?: string | null;
+    createdAtUtc: string;
+    sentAtUtc: string | null;
+    paidAtUtc: string | null;
+    itemCount: number;
+    totalQuantity: number;
+    totalAmount: number | null;
+    currencyCode: string | null;
+    paymentStatus: string;
+}
+
+export interface OrderHistorySummaryResponse {
+    page: number;
+    pageSize: number;
+    totalCount: number;
+    totalPages: number;
+    items: OrderHistorySummaryEntry[];
+}
+
+export interface OrderHistoryItemResponse {
+    id: number;
+    dishId: number;
+    dishName: string;
+    quantity: number;
+    unitPriceSnapshot: number;
+    lineTotal: number;
+    specialRequest: string | null;
+    kitchenSubmissionId: number | null;
+    preparationStatus: string;
+    serviceStatus: "Unserved" | "Served";
+    servedAtUtc: string | null;
+}
+
+export interface OrderHistoryEventResponse {
+    id: number;
+    eventType: string;
+    occurredAtUtc: string;
+    actorStaffMembershipId: number | null;
+    orderItemId: number | null;
+    beforeValueJson: string | null;
+    afterValueJson: string | null;
+    reason: string | null;
+    source: string;
+}
+
+export interface OrderHistoryDetailsResponse {
+    id: number;
+    restaurantId: number;
+    diningTableId: number;
+    tableNumber: number;
+    seatNumber: number | null;
+    status: string;
+    createdByStaffMembershipId: number;
+    createdByStaffName?: string | null;
+    createdAtUtc: string;
+    sentAtUtc: string | null;
+    paidAtUtc: string | null;
+    items: OrderHistoryItemResponse[];
+    bill: {
+        id: number;
+        currencyCode: string;
+        totalAmount: number;
+        paidAmount: number;
+        balance: number;
+        paymentStatus: string;
+    } | null;
+    timeline: OrderHistoryEventResponse[];
+}
+
+export function getOrderHistoryPage(filters: {
+    page?: number; pageSize?: number; tableNumber?: number; status?: string; search?: string;
+    createdByStaffMembershipId?: number;
+} = {}): Promise<OrderHistorySummaryResponse> {
+    const query = new URLSearchParams();
+    if (filters.page) query.set("page", String(filters.page));
+    if (filters.pageSize) query.set("pageSize", String(filters.pageSize));
+    if (filters.tableNumber) query.set("tableNumber", String(filters.tableNumber));
+    if (filters.status) query.set("status", filters.status);
+    if (filters.search) query.set("search", filters.search);
+    if (filters.createdByStaffMembershipId) query.set("createdByStaffMembershipId", String(filters.createdByStaffMembershipId));
+    return apiRequest<OrderHistorySummaryResponse>(`/order-history?${query.toString()}`, { cache: "no-store" });
+}
+
+export function getOrderHistoryDetails(orderId: number): Promise<OrderHistoryDetailsResponse> {
+    return apiRequest<OrderHistoryDetailsResponse>(`/order-history/${orderId}`, { cache: "no-store" });
+}
+
+// Waiter billing and payment API contracts. These DTOs mirror
+// backend/Restaurant.Api/Dtos/Billing/BillingDtos.cs.
+export type BillPaymentMethod = "Cash" | "Card" | "Other";
+
+export interface BillLineResponse {
+    orderItemId: number;
+    dishName: string;
+    quantity: number;
+    unitPrice: number;
+    lineTotal: number;
+    specialRequest: string | null;
+}
+
+export interface BillPaymentResponse {
+    id: number;
+    amount: number;
+    method: BillPaymentMethod;
+    externalReference: string | null;
+    recordedAtUtc: string;
+}
+
+export interface BillDetailsResponse {
+    id: number;
+    orderId: number;
+    diningTableId: number;
+    currencyCode: string;
+    subtotalAmount: number;
+    taxAmount: number;
+    discountAmount: number;
+    totalAmount: number;
+    amountPaid: number;
+    balanceDue: number;
+    paymentStatus: "Unpaid" | "PartiallyPaid" | "Paid";
+    createdAtUtc: string;
+    items: BillLineResponse[];
+    payments: BillPaymentResponse[];
+}
+
+export interface RecordWaiterPaymentResponse {
+    alreadyRecorded?: boolean;
+    payment: BillPaymentResponse;
+    bill: BillDetailsResponse;
+}
+
+/** Creates a bill snapshot, or returns the existing bill if one is already present. */
+export async function createWaiterBill(
+    orderId: number,
+    currencyCode: string,
+): Promise<BillDetailsResponse> {
+    const response = await apiSend<BillDetailsResponse | {
+        alreadyExists?: boolean;
+        bill?: BillDetailsResponse;
+    }>(`/waiter/orders/${orderId}/bill`, "POST", { currencyCode });
+
+    const bill = "bill" in response && response.bill
+        ? response.bill
+        : response as BillDetailsResponse;
+
+    if (!bill || typeof bill.id !== "number" || bill.orderId !== orderId) {
+        throw new Error("The billing API returned an invalid bill response.");
+    }
+
+    return bill;
+}
+
+/** Retrieves the persisted bill snapshot and payment history for an order. */
+export function getWaiterBill(orderId: number): Promise<BillDetailsResponse> {
+    return apiRequest<BillDetailsResponse>(`/waiter/orders/${orderId}/bill`, {
+        cache: "no-store",
+    });
+}
+
+/** Records a payment using the backend-required idempotency reference. */
+export function recordWaiterPayment(
+    billId: number,
+    amount: number,
+    method: BillPaymentMethod,
+    externalReference: string,
+): Promise<RecordWaiterPaymentResponse> {
+    return apiSend<RecordWaiterPaymentResponse>(`/waiter/bills/${billId}/payments`, "POST", {
+        amount,
+        method,
+        externalReference,
+    });
+}
+

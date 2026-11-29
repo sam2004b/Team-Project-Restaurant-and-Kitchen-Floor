@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
@@ -24,7 +25,11 @@ public enum OrderWriteStatus
     InvalidItem,
     DishUnavailable,
     OrderNotOpen,
-    EmptyOrder
+    EmptyOrder,
+    OrderHasKitchenItems,
+    CancellationNotConfirmed,
+    InvalidReason,
+    OrderCancelled
 }
 
 public sealed record OrderWriteResult(
@@ -132,6 +137,20 @@ public sealed class OrderDraftPersistenceService
         try
         {
             await _db.SaveChangesAsync(ct);
+            _db.OrderHistoryEvents.Add(new OrderHistoryEvent
+            {
+                RestaurantId = restaurantId,
+                DiningTableId = tableId,
+                OrderId = order.Id,
+                ActorStaffMembershipId = waiterMembershipId,
+                EventType = OrderHistoryEventTypes.OrderCreated,
+                OccurredAtUtc = order.CreatedAtUtc,
+                AfterValueJson = JsonSerializer.Serialize(new
+                {
+                    order.Status, order.DiningTableId, order.SeatNumber
+                })
+            });
+            await _db.SaveChangesAsync(ct);
             await CommitAsync(tx, ct);
             return new(OrderWriteStatus.Created, order.Id);
         }
@@ -159,7 +178,8 @@ public sealed class OrderDraftPersistenceService
         int dishId,
         int quantity,
         string? specialRequest,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? reason = null)
     {
         if (orderId <= 0 || dishId <= 0 || quantity <= 0 ||
             specialRequest?.Length > 500)
@@ -174,14 +194,25 @@ public sealed class OrderDraftPersistenceService
             return new(OrderWriteStatus.NotAccessible);
         if (!RestaurantOrderStates.IsActive(order.Status))
             return new(OrderWriteStatus.OrderNotOpen, order.Id);
+        if (reason is not null && !IsValidReason(reason))
+            return new(OrderWriteStatus.InvalidReason, order.Id, Error: "A reason of 1 to 500 characters is required.");
 
+        var beforeSnapshot = reason is null ? null : await CaptureOrderSnapshotAsync(order, ct);
         var dish = await GetDishWithReadLockAsync(dishId, ct);
         if (dish is null || !dish.IsAvailable)
             return new(OrderWriteStatus.DishUnavailable, order.Id);
 
+        // Serialized by the existing restaurant lock in PostgreSQL.
+        // Gaps are allowed after deleting drafts: never renumber sent lines.
+        var nextSequence = (await _db.OrderItems.AsNoTracking()
+            .Where(i => i.OrderId == order.Id)
+            .Select(i => (int?)i.SequenceNumber)
+            .MaxAsync(ct) ?? 0) + 1;
+
         var item = new RestaurantOrderItem
         {
             OrderId = order.Id,
+            SequenceNumber = nextSequence,
             DishId = dish.Id,
             Quantity = quantity,
             SpecialRequest = string.IsNullOrWhiteSpace(specialRequest)
@@ -193,6 +224,12 @@ public sealed class OrderDraftPersistenceService
 
         _db.Set<RestaurantOrderItem>().Add(item);
         await _db.SaveChangesAsync(ct);
+        if (beforeSnapshot is not null)
+        {
+            var afterSnapshot = await CaptureOrderSnapshotAsync(order, ct);
+            AddAudit(order, waiterMembershipId, item.Id, reason!, beforeSnapshot, afterSnapshot);
+            await _db.SaveChangesAsync(ct);
+        }
         await CommitAsync(tx, ct);
         return new(OrderWriteStatus.ItemAdded, order.Id, item.Id);
     }
@@ -204,7 +241,7 @@ public sealed class OrderDraftPersistenceService
     public async Task<OrderWriteResult> UpdateItemAsync(
         int restaurantId, int waiterMembershipId, int orderId,
         int itemId, int quantity, string? specialRequest,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? reason = null)
     {
         if (orderId <= 0 || itemId <= 0 || quantity <= 0 ||
             specialRequest?.Length > 500)
@@ -225,6 +262,9 @@ public sealed class OrderDraftPersistenceService
             return new(OrderWriteStatus.ItemNotFound, order.Id);
         if (item.KitchenSubmissionId is not null)
             return new(OrderWriteStatus.ItemAlreadySubmitted, order.Id, item.Id);
+        if (reason is not null && !IsValidReason(reason))
+            return new(OrderWriteStatus.InvalidReason, order.Id, Error: "A reason of 1 to 500 characters is required.");
+        var beforeSnapshot = reason is null ? null : await CaptureOrderSnapshotAsync(order, ct);
 
         var dish = await GetDishWithReadLockAsync(item.DishId, ct);
         if (dish is null || !dish.IsAvailable)
@@ -234,6 +274,12 @@ public sealed class OrderDraftPersistenceService
         item.SpecialRequest = string.IsNullOrWhiteSpace(specialRequest)
             ? null : specialRequest.Trim();
         await _db.SaveChangesAsync(ct);
+        if (beforeSnapshot is not null)
+        {
+            var afterSnapshot = await CaptureOrderSnapshotAsync(order, ct);
+            AddAudit(order, waiterMembershipId, item.Id, reason!, beforeSnapshot, afterSnapshot);
+            await _db.SaveChangesAsync(ct);
+        }
         await CommitAsync(tx, ct);
         return new(OrderWriteStatus.ItemUpdated, order.Id, item.Id);
     }
@@ -241,7 +287,7 @@ public sealed class OrderDraftPersistenceService
     /// <summary>Remove only a pending line from an active order.</summary>
     public async Task<OrderWriteResult> RemoveItemAsync(
         int restaurantId, int waiterMembershipId, int orderId,
-        int itemId, CancellationToken ct = default)
+        int itemId, CancellationToken ct = default, string? reason = null)
     {
         if (orderId <= 0 || itemId <= 0)
             return new(OrderWriteStatus.InvalidItem,
@@ -261,12 +307,109 @@ public sealed class OrderDraftPersistenceService
             return new(OrderWriteStatus.ItemNotFound, order.Id);
         if (item.KitchenSubmissionId is not null)
             return new(OrderWriteStatus.ItemAlreadySubmitted, order.Id, item.Id);
+        if (reason is not null && !IsValidReason(reason))
+            return new(OrderWriteStatus.InvalidReason, order.Id, Error: "A reason of 1 to 500 characters is required.");
+        var beforeSnapshot = reason is null ? null : await CaptureOrderSnapshotAsync(order, ct);
 
         _db.OrderItems.Remove(item);
         await _db.SaveChangesAsync(ct);
+        if (beforeSnapshot is not null)
+        {
+            var afterSnapshot = await CaptureOrderSnapshotAsync(order, ct);
+            AddAudit(order, waiterMembershipId, item.Id, reason!, beforeSnapshot, afterSnapshot);
+            await _db.SaveChangesAsync(ct);
+        }
         await CommitAsync(tx, ct);
         return new(OrderWriteStatus.ItemRemoved, order.Id, item.Id);
     }
+
+    /// <summary>Cancel an unpaid order after explicit waiter confirmation.</summary>
+    public async Task<OrderWriteResult> CancelAsync(
+        int restaurantId, int waiterMembershipId, int orderId,
+        bool confirmed, string? reason, CancellationToken ct = default)
+    {
+        if (!confirmed)
+            return new(OrderWriteStatus.CancellationNotConfirmed, orderId);
+        if (!IsValidReason(reason))
+            return new(OrderWriteStatus.InvalidReason, orderId,
+                Error: "A cancellation reason of 1 to 500 characters is required.");
+
+        await using var tx = await LockRestaurantAsync(restaurantId, ct);
+        var order = await GetAccessibleOrderAsync(
+            restaurantId, waiterMembershipId, orderId, ct);
+        if (order is null)
+            return new(OrderWriteStatus.NotAccessible);
+        if (order.PaidAtUtc is not null || order.Status == RestaurantOrderStates.Closed)
+            return new(OrderWriteStatus.OrderNotOpen, order.Id);
+        if (!RestaurantOrderStates.IsActive(order.Status))
+            return new(OrderWriteStatus.OrderNotOpen, order.Id);
+
+        var items = await _db.OrderItems.Where(i => i.OrderId == orderId)
+            .OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id).ToListAsync(ct);
+        // A submitted line may be withdrawn only while it is still queued
+        // (Pending/New). Once preparation starts, waiter cancellation must not
+        // silently interrupt kitchen work.
+        if (items.Any(i =>
+            i.PreparationStatus != DishPreparationStates.Pending ||
+            i.ServiceStatus != DishServiceStates.Unserved))
+            return new(OrderWriteStatus.OrderHasKitchenItems, order.Id,
+                Error: "This order cannot be cancelled because kitchen preparation has started or a dish has been served.");
+
+        // Keep the complete pre-cancellation order in the audit snapshot.
+        // Removing the queued lines withdraws them from the kitchen feed while
+        // preserving the historical record in OrderChangeAudit.
+        var before = OrderAuditSnapshot.Capture(order, items).ToJson();
+        _db.OrderItems.RemoveRange(items);
+        order.Status = RestaurantOrderStates.Cancelled;
+        _db.OrderChangeAudits.Add(new OrderChangeAudit
+        {
+            RestaurantId = restaurantId,
+            DiningTableId = order.DiningTableId,
+            OrderId = order.Id,
+            OrderItemId = null,
+            ChangedByStaffMembershipId = waiterMembershipId,
+            ChangeType = OrderChangeTypes.Cancelled,
+            Reason = reason!.Trim(),
+            ChangedAtUtc = DateTime.UtcNow,
+            BeforeSnapshotJson = before,
+            AfterSnapshotJson = null
+        });
+        await _db.SaveChangesAsync(ct);
+        await CommitAsync(tx, ct);
+        return new(OrderWriteStatus.OrderCancelled, order.Id);
+    }
+
+    private async Task<OrderAuditSnapshot> CaptureOrderSnapshotAsync(
+        RestaurantOrder order, CancellationToken ct)
+    {
+        var items = await _db.OrderItems.AsNoTracking()
+            .Where(i => i.OrderId == order.Id)
+            .OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id)
+            .ToListAsync(ct);
+        return OrderAuditSnapshot.Capture(order, items);
+    }
+
+    private void AddAudit(RestaurantOrder order, int actorMembershipId,
+        int? itemId, string reason, OrderAuditSnapshot before,
+        OrderAuditSnapshot after)
+    {
+        _db.OrderChangeAudits.Add(new OrderChangeAudit
+        {
+            RestaurantId = order.RestaurantId,
+            DiningTableId = order.DiningTableId,
+            OrderId = order.Id,
+            OrderItemId = itemId,
+            ChangedByStaffMembershipId = actorMembershipId,
+            ChangeType = OrderChangeTypes.Amended,
+            Reason = reason.Trim(),
+            ChangedAtUtc = DateTime.UtcNow,
+            BeforeSnapshotJson = before.ToJson(),
+            AfterSnapshotJson = after.ToJson()
+        });
+    }
+
+    private static bool IsValidReason(string? reason) =>
+        !string.IsNullOrWhiteSpace(reason) && reason.Trim().Length <= 500;
 
     /// <summary>
     /// Atomically submit ONLY the still-pending lines as a new kitchen batch.
@@ -290,7 +433,8 @@ public sealed class OrderDraftPersistenceService
 
         var pending = await _db.OrderItems
             .Where(i => i.OrderId == orderId && i.KitchenSubmissionId == null)
-            .OrderBy(i => i.Id).ToListAsync(ct);
+            .OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id)
+            .ToListAsync(ct);
 
         if (pending.Count == 0)
         {
@@ -315,18 +459,41 @@ public sealed class OrderDraftPersistenceService
                 return new(OrderWriteStatus.DishUnavailable, order.Id);
         }
 
+        var nextBatchSequence = (await _db.KitchenSubmissions.AsNoTracking()
+            .Where(s => s.OrderId == order.Id)
+            .Select(s => (int?)s.SequenceNumber)
+            .MaxAsync(ct) ?? 0) + 1;
+
         var now = DateTime.UtcNow;
         var submission = new KitchenSubmission
         {
+            RestaurantId = restaurantId,
             OrderId = order.Id,
+            SequenceNumber = nextBatchSequence,
             SentAtUtc = now
         };
         _db.KitchenSubmissions.Add(submission);
         foreach (var item in pending)
             item.KitchenSubmission = submission;
 
+        var previousStatus = order.Status;
         order.Status = RestaurantOrderStates.Sent;
         order.SentAtUtc ??= now; // retain timestamp of the FIRST send
+        _db.OrderHistoryEvents.Add(new OrderHistoryEvent
+        {
+            RestaurantId = restaurantId,
+            DiningTableId = order.DiningTableId,
+            OrderId = order.Id,
+            ActorStaffMembershipId = waiterMembershipId,
+            EventType = OrderHistoryEventTypes.KitchenSubmitted,
+            OccurredAtUtc = now,
+            BeforeValueJson = JsonSerializer.Serialize(new { status = previousStatus }),
+            AfterValueJson = JsonSerializer.Serialize(new
+            {
+                status = order.Status, submissionId = submission.Id,
+                itemIds = pending.Select(i => i.Id).ToArray()
+            })
+        });
         await _db.SaveChangesAsync(ct);
         await CommitAsync(tx, ct);
         return new(OrderWriteStatus.Sent, order.Id,

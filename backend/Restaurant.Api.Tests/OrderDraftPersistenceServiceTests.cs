@@ -340,4 +340,212 @@ public sealed class OrderDraftPersistenceServiceTests
         Assert.Equal(f.WaiterId,
             (await db.Orders.SingleAsync()).CreatedByStaffMembershipId);
     }
+
+    [Fact]
+    public async Task AmendmentsAreAuditedWithBeforeAndAfterSnapshots()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new RestaurantDbContext(f.Options);
+        var service = new OrderDraftPersistenceService(db);
+        var order = await service.GetOrCreateOpenAsync(
+            f.RestaurantId, f.WaiterId, f.TableId);
+        var added = await service.AddItemAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId!.Value,
+            f.CarbonaraId, 2, "no cheese", reason: "Customer added pasta");
+        Assert.Equal(OrderWriteStatus.ItemAdded, added.Status);
+
+        var updated = await service.UpdateItemAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId.Value,
+            added.ItemId!.Value, 3, "extra cheese", reason: "Customer changed quantity");
+        Assert.Equal(OrderWriteStatus.ItemUpdated, updated.Status);
+
+        var audits = await db.OrderChangeAudits.AsNoTracking()
+            .OrderBy(a => a.Id).ToListAsync();
+        Assert.Equal(2, audits.Count);
+        Assert.All(audits, a => Assert.Equal(OrderChangeTypes.Amended, a.ChangeType));
+        Assert.Equal(f.WaiterId, audits[1].ChangedByStaffMembershipId);
+        using var before = System.Text.Json.JsonDocument.Parse(audits[1].BeforeSnapshotJson);
+        using var after = System.Text.Json.JsonDocument.Parse(audits[1].AfterSnapshotJson!);
+        Assert.Equal(2, before.RootElement.GetProperty("Items")[0].GetProperty("Quantity").GetInt32());
+        Assert.Equal(3, after.RootElement.GetProperty("Items")[0].GetProperty("Quantity").GetInt32());
+    }
+
+    [Fact]
+    public async Task CancellationRequiresConfirmationAndPersistsAuditSnapshot()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new RestaurantDbContext(f.Options);
+        var service = new OrderDraftPersistenceService(db);
+        var order = await service.GetOrCreateOpenAsync(
+            f.RestaurantId, f.WaiterId, f.TableId);
+        await service.AddItemAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId!.Value,
+            f.SoupId, 1, null);
+
+        var notConfirmed = await service.CancelAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId.Value,
+            false, "Customer changed their mind");
+        Assert.Equal(OrderWriteStatus.CancellationNotConfirmed, notConfirmed.Status);
+
+        var cancelled = await service.CancelAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId.Value,
+            true, "Customer changed their mind");
+        Assert.Equal(OrderWriteStatus.OrderCancelled,cancelled.Status);
+        var cancelledOrder = await db.Orders.SingleAsync();
+        Assert.Equal(RestaurantOrderStates.Cancelled, cancelledOrder.Status);
+        Assert.Null(cancelledOrder.PaidAtUtc);
+        var audit = await db.OrderChangeAudits.SingleAsync();
+        Assert.Equal(OrderChangeTypes.Cancelled, audit.ChangeType);
+        Assert.Null(audit.AfterSnapshotJson);
+        using var snapshot = System.Text.Json.JsonDocument.Parse(audit.BeforeSnapshotJson);
+        Assert.Equal("Soup", snapshot.RootElement.GetProperty("Items")[0]
+            .GetProperty("DishNameSnapshot").GetString());
+    }
+
+    [Fact]
+    public async Task SubmittedButNotStartedKitchenOrderCanBeCancelledAndWithdrawn()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new RestaurantDbContext(f.Options);
+        var service = new OrderDraftPersistenceService(db);
+        var order = await service.GetOrCreateOpenAsync(
+            f.RestaurantId, f.WaiterId, f.TableId);
+        await service.AddItemAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId!.Value,
+            f.SoupId, 1, null);
+        Assert.Equal(OrderWriteStatus.Sent,
+            (await service.SendAsync(f.RestaurantId, f.WaiterId, order.OrderId.Value)).Status);
+
+        var result = await service.CancelAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId.Value,
+            true, "Customer cancelled");
+
+        Assert.Equal(OrderWriteStatus.OrderCancelled, result.Status);
+        var cancelledOrder = await db.Orders.SingleAsync();
+        Assert.Equal(RestaurantOrderStates.Cancelled, cancelledOrder.Status);
+        Assert.NotNull(cancelledOrder.SentAtUtc);
+        Assert.Null(cancelledOrder.PaidAtUtc);
+        Assert.Empty(await db.OrderItems.ToListAsync());
+        var audit = await db.OrderChangeAudits.SingleAsync();
+        Assert.Equal(OrderChangeTypes.Cancelled, audit.ChangeType);
+        using var before = System.Text.Json.JsonDocument.Parse(audit.BeforeSnapshotJson);
+        Assert.Equal("Soup", before.RootElement.GetProperty("Items")[0]
+            .GetProperty("DishNameSnapshot").GetString());
+    }
+
+    [Fact]
+    public async Task KitchenOrderCannotBeCancelledAfterPreparationHasStarted()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new RestaurantDbContext(f.Options);
+        var service = new OrderDraftPersistenceService(db);
+        var order = await service.GetOrCreateOpenAsync(
+            f.RestaurantId, f.WaiterId, f.TableId);
+        await service.AddItemAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId!.Value,
+            f.SoupId, 1, null);
+        Assert.Equal(OrderWriteStatus.Sent,
+            (await service.SendAsync(f.RestaurantId, f.WaiterId, order.OrderId.Value)).Status);
+
+        var item = await db.OrderItems.SingleAsync();
+        item.PreparationStatus = DishPreparationStates.Preparing;
+        item.PreparationStartedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+
+        var result = await service.CancelAsync(
+            f.RestaurantId, f.WaiterId, order.OrderId.Value,
+            true, "Customer cancelled");
+        Assert.Equal(OrderWriteStatus.OrderHasKitchenItems, result.Status);
+        Assert.Single(await db.OrderItems.ToListAsync());
+        Assert.Empty(await db.OrderChangeAudits.ToListAsync());
+    }
+
+    [Fact]
+    public async Task KitchenBatchesKeepTenantSequenceAndPreparationInstructions()
+    {
+        var f = await CreateFixtureAsync();
+        int otherRestaurantId;
+        int orderId;
+
+        await using (var db = new RestaurantDbContext(f.Options))
+        {
+            var other = new RestaurantAccount
+            {
+                Name = "Different Kitchen", Address = "Different street"
+            };
+            db.Restaurants.Add(other);
+            await db.SaveChangesAsync();
+            otherRestaurantId = other.Id;
+
+            var service = new OrderDraftPersistenceService(db);
+            orderId = (await service.GetOrCreateOpenAsync(
+                f.RestaurantId, f.WaiterId, f.TableId, seatNumber: 2))
+                .OrderId!.Value;
+
+            await service.AddItemAsync(
+                f.RestaurantId, f.WaiterId, orderId, f.CarbonaraId, 2,
+                "no cheese");
+            await service.AddItemAsync(
+                f.RestaurantId, f.WaiterId, orderId, f.SoupId, 1,
+                "extra hot");
+            Assert.Equal(OrderWriteStatus.Sent,
+                (await service.SendAsync(f.RestaurantId, f.WaiterId, orderId)).Status);
+
+            // Waiter can add another kitchen submission without closing the order.
+            await service.AddItemAsync(
+                f.RestaurantId, f.WaiterId, orderId, f.SoupId, 3,
+                "no salt");
+            Assert.Equal(OrderWriteStatus.Sent,
+                (await service.SendAsync(f.RestaurantId, f.WaiterId, orderId)).Status);
+        }
+
+        // A new DbContext verifies that every field really was persisted.
+        await using (var db = new RestaurantDbContext(f.Options))
+        {
+            var batches = await db.KitchenSubmissions.AsNoTracking()
+                .Where(s => s.OrderId == orderId)
+                .OrderBy(s => s.SequenceNumber).ToListAsync();
+            Assert.Equal(new[] { 1, 2 }, batches.Select(s => s.SequenceNumber));
+            Assert.All(batches, s => Assert.Equal(f.RestaurantId, s.RestaurantId));
+
+            var lines = await db.OrderItems.AsNoTracking()
+                .Where(i => i.OrderId == orderId)
+                .OrderBy(i => i.SequenceNumber).ToListAsync();
+            Assert.Equal(new[] { 1, 2, 3 }, lines.Select(i => i.SequenceNumber));
+            Assert.Equal(new[] { 2, 1, 3 }, lines.Select(i => i.Quantity));
+            Assert.Equal(new[] { "no cheese", "extra hot", "no salt" },
+                lines.Select(i => i.SpecialRequest));
+
+            var queries = new OrderDetailsQueryService(db);
+            Assert.Equal(2, (await queries.GetKitchenSubmissionsAsync(
+                f.RestaurantId, orderId)).Count);
+            Assert.Empty(await queries.GetKitchenSubmissionsAsync(otherRestaurantId));
+        }
+    }
+
+    [Fact]
+    public async Task KitchenModelHasTenantSafeCompositeForeignKeysAndSequenceIndexes()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new RestaurantDbContext(f.Options);
+        var kitchen = db.Model.FindEntityType(typeof(KitchenSubmission))!;
+        var items = db.Model.FindEntityType(typeof(RestaurantOrderItem))!;
+
+        var kitchenToOrder = kitchen.GetForeignKeys().Single(fk =>
+            fk.PrincipalEntityType.ClrType == typeof(RestaurantOrder));
+        Assert.Equal(new[] { "RestaurantId", "OrderId" },
+            kitchenToOrder.Properties.Select(p => p.Name));
+
+        var itemToSubmission = items.GetForeignKeys().Single(fk =>
+            fk.PrincipalEntityType.ClrType == typeof(KitchenSubmission));
+        Assert.Equal(new[] { "OrderId", "KitchenSubmissionId" },
+            itemToSubmission.Properties.Select(p => p.Name));
+
+        Assert.Contains(kitchen.GetIndexes(), ix => ix.IsUnique &&
+            ix.Properties.Select(p => p.Name).SequenceEqual(
+                new[] { "OrderId", "SequenceNumber" }));
+        Assert.Contains(items.GetIndexes(), ix => ix.IsUnique &&
+            ix.Properties.Select(p => p.Name).SequenceEqual(
+                new[] { "OrderId", "SequenceNumber" }));
+    }
 }

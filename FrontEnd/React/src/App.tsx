@@ -7,6 +7,7 @@ import {
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { ReactNode } from "react";
 import AdminDishesPage from "./AdminDishesPage";
+import AdminOrderHistoryPage from "./AdminOrderHistoryPage";
 import { AcceptInvitationPage, StaffLoginPage, StaffManagementPage } from "./StaffAccessPage";
 import { WaiterTablesPage } from "./RestaurantConfigurationPanel";
 import RestaurantSettingsPage from "./RestaurantSettingsPage";
@@ -15,6 +16,7 @@ import { formatPrice } from "./services/currency";
 import WaiterOrderPage from "./WaiterOrderPage";
 import KitchenOrdersPage from "./KitchenOrdersPage";
 import { useAuth } from "./services/AuthContext";
+import "./waiter-sidebar-navigation.css";
 
 
 type MenuDish = {
@@ -92,6 +94,7 @@ type StaffRole =
 function defaultWorkspace(role: string | undefined): string {
   if (role === "PlatformAdmin") return "/admin/staff";
   if (role === "Waiter") return "/waiter/orders";
+  if (role === "Administrator") return "/admin/order-history";
   if (role === "Chef") return "/chef/orders";
 
   return "/admin/staff";
@@ -368,6 +371,7 @@ function normalizeRole(role?: string | null): StaffRole | "Unknown" {
 
 function StaffWorkspaceLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { account, signOut: signOutFromContext } = useAuth();
 
   const role = normalizeRole(account?.role);
@@ -383,6 +387,10 @@ function StaffWorkspaceLayout() {
       ]
       : [
         { label: "Menu management", path: "/admin/dishes" },
+        ...(["Administrator", "PlatformAdmin"].includes(role) ? [
+          { label: "Order history", path: "/admin/order-history" },
+          { label: "History by waiter", path: "/admin/waiter-order-history" },
+        ] : []),
         { label: "Staff and access", path: "/admin/staff" },
         { label: "Settings", path: "/admin/settings" },
       ];
@@ -398,16 +406,75 @@ function StaffWorkspaceLayout() {
           <strong>PLATE</strong>
           <span>RESTAURANT OPERATIONS</span>
         </Link>
-        <div className="admin-sidebar-label">{role === "Unknown" ? "WORKSPACE" : `${role.toUpperCase()} WORKSPACE`}</div>
-        {navigation.map((item) => (
-          <NavLink
-            key={item.path}
-            className={({ isActive }) => `admin-sidebar-link${isActive ? " active" : ""}`}
-            to={item.path}
-          >
-            {item.label}
-          </NavLink>
-        ))}
+        {role === "Waiter" ? (
+          <nav className="waiter-sidebar-navigation" aria-label="Waiter workspace navigation">
+            <div className="waiter-sidebar-group">
+              <div className="admin-sidebar-label waiter-sidebar-section-label">TABLES</div>
+              <NavLink
+                end
+                className={({ isActive }) => `admin-sidebar-link${isActive ? " active" : ""}`}
+                to="/waiter/tables"
+              >
+                My tables
+              </NavLink>
+            </div>
+
+            <div className="waiter-sidebar-group">
+              <div className="admin-sidebar-label waiter-sidebar-section-label">ORDER MANAGEMENT</div>
+              {[
+                { label: "New order", path: "/waiter/orders#waiter-new-order", hash: "#waiter-new-order" },
+                { label: "Active orders", path: "/waiter/orders#waiter-active-orders", hash: "#waiter-active-orders" },
+              ].map((item) => {
+                const isActive = location.pathname === "/waiter/orders" && (location.hash === item.hash || (!location.hash && item.hash === "#waiter-new-order"));
+                return (
+                  <Link
+                    key={item.path}
+                    className={`admin-sidebar-link${isActive ? " active" : ""}`}
+                    to={item.path}
+                    aria-current={isActive ? "page" : undefined}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </div>
+
+            <div className="waiter-sidebar-group">
+              <div className="admin-sidebar-label waiter-sidebar-section-label">HISTORY</div>
+              <Link
+                className={`admin-sidebar-link${location.pathname === "/waiter/orders" && location.hash === "#waiter-order-history" ? " active" : ""}`}
+                to="/waiter/orders#waiter-order-history"
+                aria-current={location.pathname === "/waiter/orders" && location.hash === "#waiter-order-history" ? "page" : undefined}
+              >
+                Order history
+              </Link>
+            </div>
+
+            <div className="waiter-sidebar-group">
+              <div className="admin-sidebar-label waiter-sidebar-section-label">PAYMENTS</div>
+              <Link
+                className={`admin-sidebar-link${location.pathname === "/waiter/orders" && location.hash === "#waiter-billing" ? " active" : ""}`}
+                to="/waiter/orders#waiter-billing"
+                aria-current={location.pathname === "/waiter/orders" && location.hash === "#waiter-billing" ? "page" : undefined}
+              >
+                Bills &amp; payments
+              </Link>
+            </div>
+          </nav>
+        ) : (
+          <>
+            <div className="admin-sidebar-label">{role === "Unknown" ? "WORKSPACE" : `${role.toUpperCase()} WORKSPACE`}</div>
+            {navigation.map((item) => (
+              <NavLink
+                key={item.path}
+                className={({ isActive }) => `admin-sidebar-link${isActive ? " active" : ""}`}
+                to={item.path}
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </>
+        )}
         <Link className="admin-sidebar-link" to="/">Customer menu</Link>
         <div className="admin-profile">
           <span className="admin-avatar" aria-hidden="true">
@@ -435,6 +502,9 @@ function App() {
       <Route path="/menu" element={<MenuPage />} />
       <Route element={<StaffWorkspaceLayout />}>
         <Route path="/admin/dishes" element={protect(["PlatformAdmin", "Administrator", "Reception Manager"], <AdminDishesPage />)} />
+        <Route path="/admin/order-history" element={protect(["Administrator", "PlatformAdmin"], <AdminOrderHistoryPage />)} />
+        <Route path="/admin/waiter-order-history" element={protect(["Administrator", "PlatformAdmin"], <AdminOrderHistoryPage />)} />
+        <Route path="/admin" element={<Navigate to="/admin/order-history" replace />} />
         <Route path="/admin/staff" element={protect(["PlatformAdmin", "Administrator", "Reception Manager"], <StaffManagementPage />)} />
         <Route path="/admin/settings" element={protect(["PlatformAdmin", "Administrator", "Reception Manager"], <RestaurantSettingsPage />)} />
         <Route path="/chef/availability" element={protect(["Chef"], <ChefAvailabilityPage />)} />
@@ -444,6 +514,7 @@ function App() {
         <Route path="/waiter/tables" element={protect(["Waiter"], <WaiterTablesPage />)} />
       </Route>
       <Route path="/invitations/accept" element={<AcceptInvitationPage />} />
+      <Route path="/register" element={<AcceptInvitationPage />} />
       <Route path="*" element={<Navigate to="/login" replace />} />
       <Route path="/platform-admin"element={protect(["PlatformAdmin"], <PlatformAdminPage />)}/>
     </Routes>
