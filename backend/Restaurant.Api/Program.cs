@@ -115,6 +115,7 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<OrderDraftPersistenceService>();
 builder.Services.AddScoped<OrderDetailsQueryService>();
 builder.Services.AddScoped<OrderHistoryQueryService>();
+builder.Services.AddScoped<DishPreparationTimeReportQueryService>();
 builder.Services.AddScoped<Restaurant.Api.Services.Billing.WaiterBillingService>();
 
 
