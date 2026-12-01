@@ -926,6 +926,19 @@ export interface BillPaymentResponse {
     method: BillPaymentMethod;
     externalReference: string | null;
     recordedAtUtc: string;
+    shareId?: number | null;
+}
+
+export interface BillShareAllocationResponse {
+    orderItemId: number;
+    portions: number;
+}
+
+export interface BillShareResponse {
+    shareId: number;
+    amount: number;
+    allocations: BillShareAllocationResponse[];
+    isPaid: boolean;
 }
 
 export interface BillDetailsResponse {
@@ -943,6 +956,7 @@ export interface BillDetailsResponse {
     createdAtUtc: string;
     items: BillLineResponse[];
     payments: BillPaymentResponse[];
+    shares?: BillShareResponse[];
 }
 
 export interface RecordWaiterPaymentResponse {
@@ -979,17 +993,26 @@ export function getWaiterBill(orderId: number): Promise<BillDetailsResponse> {
     });
 }
 
+export function setWaiterBillSplit(
+    billId: number,
+    shares: Array<{ shareId: number; allocations: BillShareAllocationResponse[] }>,
+): Promise<BillDetailsResponse> {
+    return apiSend<BillDetailsResponse>(`/waiter/bills/${billId}/split`, "PUT", { shares });
+}
+
 /** Records a payment using the backend-required idempotency reference. */
 export function recordWaiterPayment(
     billId: number,
     amount: number,
     method: BillPaymentMethod,
     externalReference: string,
+    shareId?: number,
 ): Promise<RecordWaiterPaymentResponse> {
     return apiSend<RecordWaiterPaymentResponse>(`/waiter/bills/${billId}/payments`, "POST", {
         amount,
         method,
         externalReference,
+        ...(shareId == null ? {} : { shareId }),
     });
 }
 
