@@ -74,7 +74,9 @@ function formatBillAmount(amount: number, currencyCode: string): string {
 }
 
 function formatTimelineDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "Time not provided by the current API";
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
 }
 
 function formatPreparationDuration(startedAt: string | null, readyAt: string | null): string {

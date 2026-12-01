@@ -17,6 +17,8 @@ import "./admin-order-history.css";
 
 const pageSize = 20;
 const statuses = ["All", "Open", "Sent", "Closed", "Cancelled", "Legacy"] as const;
+type PreparationFilter = "All" | "NotStarted" | "InProgress" | "Completed" | "Invalid";
+type PreparationSort = "order" | "shortest" | "longest" | "dish";
 
 function dateLabel(value: string | null | undefined): string {
   if (!value) return "—";
@@ -35,9 +37,11 @@ function preparationDuration(seconds: number | null): string {
   const hours = Math.floor(roundedSeconds / 3600);
   const minutes = Math.floor((roundedSeconds % 3600) / 60);
   const remainingSeconds = roundedSeconds % 60;
-  if (hours > 0) return `${hours}h ${minutes}m ${remainingSeconds}s`;
-  if (minutes > 0) return `${minutes}m ${remainingSeconds}s`;
-  return `${remainingSeconds}s`;
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes} min`);
+  if (remainingSeconds > 0 || parts.length === 0) parts.push(`${remainingSeconds} sec`);
+  return parts.join(" ");
 }
 
 function readableJson(json: string | null | undefined): string | null {
@@ -68,6 +72,8 @@ export default function AdminOrderHistoryPage() {
   const [tableDraft, setTableDraft] = useState("");
   const [table, setTable] = useState<number | undefined>();
   const [status, setStatus] = useState<(typeof statuses)[number]>("All");
+  const [preparationFilter, setPreparationFilter] = useState<PreparationFilter>("All");
+  const [preparationSort, setPreparationSort] = useState<PreparationSort>("order");
   const [selectedWaiterId, setSelectedWaiterId] = useState<number | null>(null);
   const [result, setResult] = useState<OrderHistorySummaryResponse | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -84,6 +90,31 @@ export default function AdminOrderHistoryPage() {
   const staffNames = useMemo(() => new Map(staff.map((member) => [member.id, member.userName])), [staff]);
   const waiters = useMemo(() => staff.filter((member) => member.role === "Waiter")
     .sort((a, b) => a.userName.localeCompare(b.userName)), [staff]);
+  const preparationItems = useMemo(() => {
+    if (!details) return [];
+    const filtered = details.items.filter((item) =>
+      preparationFilter === "All" ||
+      (item.preparationMeasurementStatus ?? "NotStarted") === preparationFilter);
+    if (preparationSort === "order") return filtered;
+    return [...filtered].sort((a, b) => {
+      if (preparationSort === "dish") {
+        return a.dishName.localeCompare(b.dishName) || a.id - b.id;
+      }
+
+      const aDuration = (a.preparationMeasurementStatus ?? "NotStarted") === "Completed"
+        ? a.preparationDurationSeconds
+        : null;
+      const bDuration = (b.preparationMeasurementStatus ?? "NotStarted") === "Completed"
+        ? b.preparationDurationSeconds
+        : null;
+      if (aDuration == null && bDuration != null) return 1;
+      if (aDuration != null && bDuration == null) return -1;
+      if (aDuration != null && bDuration != null && aDuration !== bDuration) {
+        return preparationSort === "shortest" ? aDuration - bDuration : bDuration - aDuration;
+      }
+      return a.dishName.localeCompare(b.dishName) || a.id - b.id;
+    });
+  }, [details, preparationFilter, preparationSort]);
   const actorName = (staffId: number | null | undefined): string => {
     if (!staffId) return "Unknown staff";
     return staffNames.get(staffId) || `Staff #${staffId}`;
@@ -170,7 +201,11 @@ export default function AdminOrderHistoryPage() {
           <h1>{waiterView ? "Waiter order history" : "Order history"}</h1>
           <p className="subtitle">Review every order in your restaurant, its table, the waiter who created it, and its recorded activity.</p>
         </div>
-        <button className="secondary-button" type="button" disabled={loading} onClick={() => void loadPage()}>
+        <button className="secondary-button" type="button" disabled={loading || detailsLoading}
+          onClick={() => {
+            void loadPage();
+            if (selectedId !== null) void selectOrder(selectedId);
+          }}>
           {loading ? "Refreshing..." : "Refresh history"}
         </button>
       </header>
@@ -280,7 +315,28 @@ export default function AdminOrderHistoryPage() {
                 <section className="admin-preparation-report" aria-labelledby={`admin-preparation-report-${details.id}`}>
                   <div className="admin-history-section-title">
                     <h3 id={`admin-preparation-report-${details.id}`}>Dish preparation times</h3>
-                    <span>{details.items.filter((item) => item.kitchenSubmissionId != null).length} kitchen items</span>
+                    <span>{preparationItems.length} of {details.items.length} dishes</span>
+                  </div>
+                  <div className="admin-preparation-controls">
+                    <label>Measurement status
+                      <select value={preparationFilter}
+                        onChange={(event) => setPreparationFilter(event.target.value as PreparationFilter)}>
+                        <option value="All">All statuses</option>
+                        <option value="NotStarted">Not started</option>
+                        <option value="InProgress">In progress</option>
+                        <option value="Completed">Completed</option>
+                        <option value="Invalid">Invalid</option>
+                      </select>
+                    </label>
+                    <label>Sort dishes
+                      <select value={preparationSort}
+                        onChange={(event) => setPreparationSort(event.target.value as PreparationSort)}>
+                        <option value="order">Order line</option>
+                        <option value="shortest">Shortest duration</option>
+                        <option value="longest">Longest duration</option>
+                        <option value="dish">Dish name</option>
+                      </select>
+                    </label>
                   </div>
                   <div className="admin-preparation-table-wrap">
                     <table className="admin-preparation-table">
@@ -294,25 +350,49 @@ export default function AdminOrderHistoryPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {details.items.map((item) => (
-                          <tr key={item.id}>
-                            <td><strong>{item.dishName}</strong><small>× {item.quantity}</small></td>
-                            <td>{dateLabel(item.preparationStartedAtUtc)}</td>
-                            <td>{dateLabel(item.readyAtUtc)}</td>
-                            <td>{preparationDuration(item.preparationDurationSeconds ?? null)}</td>
-                            <td>
-                              <span className={`admin-preparation-status status-${(item.preparationMeasurementStatus ?? "NotStarted").toLowerCase()}`}>
-                                {(item.preparationMeasurementStatus ?? "NotStarted") === "NotStarted" ? "Not started"
-                                  : item.preparationMeasurementStatus === "InProgress" ? "In progress"
-                                  : item.preparationMeasurementStatus === "Completed" ? "Completed"
-                                  : "Invalid"}
-                              </span>
-                              {item.preparationValidationError && (
-                                <small className="admin-preparation-error">{item.preparationValidationError}</small>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                        {preparationItems.map((item) => {
+                          const measurementStatus = item.preparationMeasurementStatus ?? "NotStarted";
+                          const duration = measurementStatus === "Completed"
+                            ? preparationDuration(item.preparationDurationSeconds ?? null)
+                            : measurementStatus === "InProgress"
+                              ? "In progress"
+                              : measurementStatus === "Invalid"
+                                ? "Unavailable"
+                                : "Not started";
+                          const warning = measurementStatus === "Invalid" || item.hasInconsistentTimestamps;
+                          return (
+                            <tr key={item.id}>
+                              <td><strong>{item.dishName}</strong><small>× {item.quantity}</small></td>
+                              <td>{dateLabel(item.preparationStartedAtUtc)}</td>
+                              <td>{dateLabel(item.readyAtUtc)}</td>
+                              <td>
+                                {duration === "—" ? "Duration unavailable" : duration}
+                                {measurementStatus === "InProgress" && <small>No final duration until marked ready.</small>}
+                                {measurementStatus === "Completed" && item.preparationDurationSeconds == null &&
+                                  <small>The API did not return a completed duration.</small>}
+                              </td>
+                              <td>
+                                <span className={`admin-preparation-status status-${measurementStatus.toLowerCase()}`}>
+                                  {measurementStatus === "NotStarted" ? "Not started"
+                                    : measurementStatus === "InProgress" ? "In progress"
+                                    : measurementStatus === "Completed" ? "Completed"
+                                    : "Invalid"}
+                                </span>
+                                {warning && (
+                                  <small className="admin-preparation-error" role="note">
+                                    {item.preparationValidationError ||
+                                      (item.hasInconsistentTimestamps
+                                        ? "Preparation timestamps are inconsistent; this duration cannot be used."
+                                        : "This preparation record is invalid; its duration cannot be used.")}
+                                  </small>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {preparationItems.length === 0 && (
+                          <tr><td className="admin-preparation-empty" colSpan={5}>No dishes match this measurement status.</td></tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
