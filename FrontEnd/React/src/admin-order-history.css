@@ -74,6 +74,10 @@
 .admin-preparation-status.status-inprogress { background:#e6effa; color:#315f91; }
 .admin-preparation-status.status-invalid { background:#fcebea; color:#a84840; }
 .admin-preparation-table td .admin-preparation-error { max-width:190px; color:#a84840; line-height:1.4; }
+.admin-preparation-controls { display:flex; flex-wrap:wrap; gap:12px; margin:0 0 12px; }
+.admin-preparation-controls label { display:grid; gap:6px; color:#3e5347; font-size:12px; font-weight:700; }
+.admin-preparation-controls select { min-width:170px; min-height:38px; padding:7px 10px; border:1px solid #cddcd3; border-radius:8px; background:#fff; color:#234431; }
+.admin-preparation-empty { padding:18px 14px !important; color:#718074 !important; text-align:center !important; }
 @media (max-width:1100px) { .admin-history-layout {grid-template-columns: minmax(260px,.95fr) minmax(0,1.25fr);} .admin-history-filters {grid-template-columns:repeat(2,minmax(0,1fr));} }
 @media (max-width:760px) { .admin-order-history-page {padding:20px 14px 40px;} .admin-history-overview {grid-template-columns:1fr;} .admin-history-layout {grid-template-columns:1fr;} .admin-history-filters {grid-template-columns:1fr;} .admin-history-details {padding:16px;} .admin-history-facts {grid-template-columns:1fr;} }
 
