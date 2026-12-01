@@ -707,6 +707,7 @@ namespace Restaurant.Api.Data
                 });
 
                 entity.HasKey(b => b.Id);
+                entity.Property(b => b.SplitAllocationsJson).HasColumnType("jsonb");
                 entity.Property(b => b.CurrencyCode).IsRequired().HasMaxLength(3);
                 entity.Property(b => b.SubtotalAmount).HasPrecision(12, 2);
                 entity.Property(b => b.TaxAmount).HasPrecision(12, 2).HasDefaultValue(0m);
