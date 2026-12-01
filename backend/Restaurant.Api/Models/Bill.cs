@@ -21,6 +21,9 @@ public sealed class Bill
     public decimal TotalAmount { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
+    // Versioned allocation snapshot; null for an unsplit bill.
+    public string? SplitAllocationsJson { get; set; }
+
     public ICollection<PaymentRecord> Payments { get; set; }
         = new List<PaymentRecord>();
 }
