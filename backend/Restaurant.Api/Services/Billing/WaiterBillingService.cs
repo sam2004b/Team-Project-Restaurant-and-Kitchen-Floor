@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Restaurant.Api.Data;
@@ -112,7 +113,7 @@ public sealed class WaiterBillingService
     public async Task<BillingOperationResult> RecordPaymentAsync(
         int restaurantId, int waiterMembershipId, int billId,
         decimal amount, string method, string externalReference,
-        CancellationToken ct = default)
+        CancellationToken ct = default, int? shareId = null)
     {
         method = (method ?? string.Empty).Trim();
         externalReference = (externalReference ?? string.Empty).Trim();
@@ -146,7 +147,7 @@ public sealed class WaiterBillingService
         {
             if (previous.BillId != billId ||
                 previous.Amount != amount ||
-                previous.Method != method)
+                previous.Method != method || previous.ShareId != shareId)
                 return new(BillingOperationStatus.DuplicateReference,
                     Error: "This payment reference was already used for a different payment.");
             var priorDto = ToPaymentDto(previous);
@@ -184,10 +185,26 @@ public sealed class WaiterBillingService
             return new(BillingOperationStatus.Overpayment,
                 Error: $"Payment exceeds the remaining balance of {balance:0.00}.");
 
+        var shares = ReadShares(bill);
+        if (shares.Count > 0)
+        {
+            var share = shares.SingleOrDefault(s => s.ShareId == shareId);
+            if (share is null || amount != share.Amount)
+                return new(BillingOperationStatus.InvalidRequest,
+                    Error: "Select an existing share and pay its exact amount.");
+            if (share.IsPaid)
+                return new(BillingOperationStatus.AlreadyPaid);
+            bill.SplitAllocationsJson = JsonSerializer.Serialize(shares.Select(s =>
+                s.ShareId == shareId ? s with { IsPaid = true } : s).ToList());
+        }
+        else if (shareId is not null)
+            return new(BillingOperationStatus.InvalidRequest, Error: "Bill has no split.");
+
         var payment = new PaymentRecord
         {
             RestaurantId = restaurantId,
             BillId = billId,
+            ShareId = shareId,
             RecordedByStaffMembershipId = waiterMembershipId,
             Kind = PaymentRecordKinds.Payment,
             Method = method,
@@ -206,7 +223,7 @@ public sealed class WaiterBillingService
             OccurredAtUtc = payment.RecordedAtUtc,
             AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new
             {
-                payment.Amount, payment.Method, payment.ExternalReference
+                payment.Amount, payment.Method, payment.ExternalReference, payment.ShareId
             })
         });
 
@@ -233,6 +250,48 @@ public sealed class WaiterBillingService
             restaurantId, waiterMembershipId, bill.OrderId, ct);
         await CommitAsync(tx, ct);
         return new(BillingOperationStatus.Success, billDto, ToPaymentDto(payment));
+    }
+
+    private static IReadOnlyList<BillShareDto> ReadShares(Bill bill) =>
+        bill.SplitAllocationsJson is null ? Array.Empty<BillShareDto>() :
+        JsonSerializer.Deserialize<List<BillShareDto>>(bill.SplitAllocationsJson)
+            ?? throw new InvalidOperationException("Invalid stored bill allocation.");
+
+    public async Task<BillingOperationResult> SetSplitAsync(int restaurantId,
+        int waiterMembershipId, int billId, IReadOnlyList<BillShareRequest> requested,
+        CancellationToken ct = default)
+    {
+        await using var tx = await LockRestaurantAsync(restaurantId, ct);
+        var bill = await _db.Bills.SingleOrDefaultAsync(b => b.Id == billId &&
+            b.RestaurantId == restaurantId, ct);
+        if (bill is null) return new(BillingOperationStatus.NotFound);
+        var order = await GetAssignedOrderAsync(restaurantId, waiterMembershipId, bill.OrderId, ct);
+        if (order is null) return new(BillingOperationStatus.NotAccessible);
+        if (!RestaurantOrderStates.IsActive(order.Status) || order.PaidAtUtc is not null)
+            return new(BillingOperationStatus.OrderNotPayable, Error: "Bill is not editable.");
+        var old = ReadShares(bill);
+        // Existing unallocated payments cannot safely be assigned retroactively.
+        if (await _db.PaymentRecords.AnyAsync(p => p.RestaurantId == restaurantId &&
+            p.BillId == billId && (p.ShareId == null || p.Kind != PaymentRecordKinds.Payment), ct))
+            return new(BillingOperationStatus.OrderNotPayable, Error: "Bill has unallocated payments or refunds.");
+        var items = await _db.OrderItems.AsNoTracking().Where(i => i.OrderId == order.Id).ToListAsync(ct);
+        if (items.Count == 0 || items.Any(i => !IsServedKitchenLine(i)) ||
+            BillTotals.CalculateSubtotal(items) != bill.SubtotalAmount)
+            return new(BillingOperationStatus.OrderNotPayable, Error: "Order no longer matches the served bill.");
+        var lines = items.Select(i => new BillLineDto(i.Id, i.DishNameSnapshot,
+            i.Quantity, i.UnitPriceSnapshot, i.Quantity * i.UnitPriceSnapshot, i.SpecialRequest)).ToList();
+        IReadOnlyList<BillShareDto> calculated;
+        try { calculated = BillSplitCalculator.Calculate(bill.TotalAmount, lines, requested); }
+        catch (ArgumentException ex) { return new(BillingOperationStatus.InvalidRequest, Error: ex.Message); }
+        // Keep the entire allocation plan fixed once any share is paid. This also
+        // prevents changes to other weights from altering the paid guest's fraction.
+        if (old.Any(s => s.IsPaid))
+            return new(BillingOperationStatus.OrderNotPayable, Error: "Split is locked after a share is paid.");
+        bill.SplitAllocationsJson = JsonSerializer.Serialize(calculated);
+        await _db.SaveChangesAsync(ct);
+        var result = await LoadBillAsync(restaurantId, waiterMembershipId, bill.OrderId, ct);
+        await CommitAsync(tx, ct);
+        return new(BillingOperationStatus.Success, result);
     }
 
     private static bool IsServedKitchenLine(RestaurantOrderItem item) =>
@@ -294,12 +353,12 @@ public sealed class WaiterBillingService
             bill.Id, bill.OrderId, bill.DiningTableId, bill.CurrencyCode,
             bill.SubtotalAmount, bill.TaxAmount, bill.DiscountAmount,
             bill.TotalAmount, paid, balance, paymentStatus,
-            bill.CreatedAtUtc, items, payments.Select(ToPaymentDto).ToList());
+            bill.CreatedAtUtc, items, payments.Select(ToPaymentDto).ToList(), ReadShares(bill));
     }
 
     private static PaymentDto ToPaymentDto(PaymentRecord payment) =>
         new(payment.Id, payment.Amount, payment.Method,
-            payment.ExternalReference, payment.RecordedAtUtc);
+            payment.ExternalReference, payment.RecordedAtUtc, payment.ShareId);
 
     private async Task<IDbContextTransaction?> LockRestaurantAsync(
         int restaurantId, CancellationToken ct)
