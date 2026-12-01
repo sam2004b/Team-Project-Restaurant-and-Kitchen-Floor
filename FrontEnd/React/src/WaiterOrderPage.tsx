@@ -77,6 +77,19 @@ function formatTimelineDate(value: string | null): string {
   return value ? new Date(value).toLocaleString() : "Time not provided by the current API";
 }
 
+function formatPreparationDuration(startedAt: string | null, readyAt: string | null): string {
+  if (!startedAt || !readyAt) return "—";
+  const milliseconds = Date.parse(readyAt) - Date.parse(startedAt);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return "Invalid timestamps";
+  const roundedSeconds = Math.floor(milliseconds / 1000);
+  const hours = Math.floor(roundedSeconds / 3600);
+  const minutes = Math.floor((roundedSeconds % 3600) / 60);
+  const seconds = roundedSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
 function createExternalPaymentReference(billId: number): string {
   const uniquePart = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
@@ -1731,6 +1744,49 @@ function WaiterOrderPage() {
                     This timeline combines order creation, kitchen submissions, bill creation and payment events returned by the current API. Item additions, edits, removals and cancellation reasons are stored by the backend, but the current waiter API does not expose those audit records for reading.
                   </p>
                 </section>
+
+                {order.items.some((item) => item.kitchenSubmissionId != null) && (
+                  <section className="waiter-preparation-report" aria-labelledby="waiter-preparation-report-title">
+                    <div className="waiter-preparation-report-heading">
+                      <div>
+                        <p className="eyebrow">KITCHEN PERFORMANCE</p>
+                        <h3 id="waiter-preparation-report-title">Dish preparation times</h3>
+                      </div>
+                    </div>
+                    <div className="waiter-preparation-table-wrap">
+                      <table className="waiter-preparation-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Dish</th>
+                            <th scope="col">Started</th>
+                            <th scope="col">Ready</th>
+                            <th scope="col">Duration</th>
+                            <th scope="col">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {order.items.filter((item) => item.kitchenSubmissionId != null).map((item) => (
+                            <tr key={item.id}>
+                              <td><strong>{item.dishName}</strong><small>× {item.quantity}</small></td>
+                              <td>{formatTimelineDate(item.preparationStartedAtUtc)}</td>
+                              <td>{formatTimelineDate(item.readyAtUtc)}</td>
+                              <td>{item.preparationStatus === "Ready"
+                                ? formatPreparationDuration(item.preparationStartedAtUtc, item.readyAtUtc)
+                                : "—"}</td>
+                              <td>
+                                <span className={`waiter-preparation-status status-${item.preparationStatus.toLowerCase()}`}>
+                                  {item.preparationStatus === "New" ? "Not started"
+                                    : item.preparationStatus === "Preparing" ? "In progress"
+                                    : "Completed"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
 
                 {orderIsActive && hasSubmittedItems && (
                   <p className="staff-notice warning" id="waiter-cancel-unavailable" role="status">
