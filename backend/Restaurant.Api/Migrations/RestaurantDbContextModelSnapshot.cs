@@ -249,6 +249,8 @@ namespace Restaurant.Api.Migrations
                     b.Property<int>("RestaurantId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("SplitAllocationsJson").HasColumnType("jsonb");
+
                     b.Property<decimal>("SubtotalAmount")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
@@ -582,6 +584,8 @@ namespace Restaurant.Api.Migrations
 
                     b.Property<int>("RestaurantId")
                         .HasColumnType("integer");
+
+                    b.Property<int?>("ShareId").HasColumnType("integer");
 
                     b.HasKey("Id");
 

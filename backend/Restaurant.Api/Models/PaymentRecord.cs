@@ -10,6 +10,7 @@ public sealed class PaymentRecord
     public long Id { get; set; }
     public int RestaurantId { get; set; }
     public int BillId { get; set; }
+    public int? ShareId { get; set; }
     public Bill Bill { get; set; } = null!;
 
     public int RecordedByStaffMembershipId { get; set; }
