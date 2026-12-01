@@ -65,6 +65,19 @@ public sealed class WaiterBillingController : ControllerBase
             : BillingError(result);
     }
 
+    [HttpPut("bills/{billId:int}/split")]
+    public async Task<IActionResult> SetSplit(int billId,
+        [FromBody] SetBillSplitRequest request, CancellationToken ct)
+    {
+        if (billId <= 0 || request.Shares is null)
+            return BadRequest(new { error = "Invalid split request." });
+        var context = await GetContextAsync(ct);
+        if (context.Error is not null) return context.Error;
+        var result = await _billing.SetSplitAsync(context.RestaurantId,
+            context.MembershipId, billId, request.Shares, ct);
+        return result.Status == BillingOperationStatus.Success ? Ok(result.Bill) : BillingError(result);
+    }
+
     [HttpPost("bills/{billId:int}/payments")]
     public async Task<IActionResult> RecordPayment(
         int billId, [FromBody] RecordPaymentRequest request,
@@ -78,7 +91,7 @@ public sealed class WaiterBillingController : ControllerBase
 
         var result = await _billing.RecordPaymentAsync(
             context.RestaurantId, context.MembershipId, billId,
-            request.Amount, request.Method, request.ExternalReference, ct);
+            request.Amount, request.Method, request.ExternalReference, ct, request.ShareId);
         return result.Status switch
         {
             BillingOperationStatus.Success =>
