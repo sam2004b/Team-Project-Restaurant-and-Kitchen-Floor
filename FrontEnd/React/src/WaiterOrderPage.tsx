@@ -136,6 +136,7 @@ function splitPlanPreview(
   valid: boolean;
   shares: Array<{ shareId: number; allocations: BillShareAllocationResponse[] }>;
   amounts: Record<number, number>;
+  roundingAdjustedShareIds: number[];
 } {
   const countIsValid = Number.isSafeInteger(shareCount) && shareCount >= 2 && shareCount <= 100;
   const safeCount = countIsValid ? shareCount : Math.min(100, Math.max(2, Math.floor(shareCount) || 2));
@@ -180,11 +181,13 @@ function splitPlanPreview(
     raw: weightTotal > 0 ? cents * (weights.get(shareId) ?? 0) / weightTotal : 0,
   }));
   const amountsInCents = new Map(rawCents.map(({ shareId, raw }) => [shareId, Math.floor(raw)]));
+  const roundingAdjustedShareIds: number[] = [];
   let remainingCents = cents - [...amountsInCents.values()].reduce((sum, value) => sum + value, 0);
   for (const entry of rawCents.sort((first, second) =>
     (second.raw - Math.floor(second.raw)) - (first.raw - Math.floor(first.raw)) ||
     first.shareId - second.shareId).slice(0, Math.max(0, remainingCents))) {
     amountsInCents.set(entry.shareId, (amountsInCents.get(entry.shareId) ?? 0) + 1);
+    roundingAdjustedShareIds.push(entry.shareId);
     remainingCents--;
   }
 
@@ -193,7 +196,7 @@ function splitPlanPreview(
     (amountsInCents.get(shareId) ?? 0) / 100,
   ]));
   if (Object.values(amounts).some((amount) => amount <= 0)) valid = false;
-  return { valid, shares, amounts };
+  return { valid, shares, amounts, roundingAdjustedShareIds };
 }
 
 function WaiterOrderPage() {
@@ -2573,6 +2576,17 @@ function WaiterOrderPage() {
                                 : `Complete allocations / ${formatBillAmount(bill.totalAmount, bill.currencyCode)}`}</strong>
                             </div>
                           </div>
+                          {splitPreview.valid && (
+                            <p className="waiter-split-rounding-feedback" role="status">
+                              {splitPreview.roundingAdjustedShareIds.length > 0
+                                ? `Cent rounding adds ${formatBillAmount(
+                                  splitPreview.roundingAdjustedShareIds.length / 100,
+                                  bill.currencyCode,
+                                )} across ${splitPreview.roundingAdjustedShareIds.map((shareId) => `Guest ${shareId}`).join(", ")}.`
+                                : "No cent rounding is needed."}
+                              {" "}All shares balance to {formatBillAmount(bill.totalAmount, bill.currencyCode)}.
+                            </p>
+                          )}
                           {splitError && <p className="staff-notice error" role="alert">{splitError}</p>}
                           <div className="waiter-split-actions">
                             <button
