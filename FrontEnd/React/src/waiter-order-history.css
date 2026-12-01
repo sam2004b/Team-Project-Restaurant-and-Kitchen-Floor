@@ -224,6 +224,83 @@
   line-height: 1.55;
 }
 
+.waiter-preparation-report {
+  margin: 18px 0 22px;
+  padding: 18px 20px;
+  border: 1px solid rgba(35, 77, 66, 0.12);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.waiter-preparation-report-heading h3 {
+  margin: 4px 0 14px;
+  color: var(--green);
+  font-size: 1rem;
+}
+
+.waiter-preparation-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e6ece7;
+  border-radius: 12px;
+}
+
+.waiter-preparation-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  background: #fff;
+}
+
+.waiter-preparation-table th,
+.waiter-preparation-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid #eef2ee;
+  text-align: left;
+  vertical-align: top;
+  font-size: 0.78rem;
+}
+
+.waiter-preparation-table th {
+  background: #f5f8f5;
+  color: var(--text-soft);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.waiter-preparation-table td strong {
+  display: block;
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.waiter-preparation-table td small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-soft);
+}
+
+.waiter-preparation-status {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 5px 9px;
+  background: #edf1ee;
+  color: #5e7065;
+  font-size: 0.68rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.waiter-preparation-status.status-ready {
+  background: #dff1e7;
+  color: #1d7047;
+}
+
+.waiter-preparation-status.status-preparing {
+  background: #e6effa;
+  color: #315f91;
+}
+
 @media (max-width: 980px) {
   .waiter-history-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));

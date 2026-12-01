@@ -843,6 +843,12 @@ export interface OrderHistoryItemResponse {
     specialRequest: string | null;
     kitchenSubmissionId: number | null;
     preparationStatus: string;
+    preparationStartedAtUtc?: string | null;
+    readyAtUtc?: string | null;
+    preparationDurationSeconds?: number | null;
+    preparationMeasurementStatus?: "NotStarted" | "InProgress" | "Completed" | "Invalid";
+    hasInconsistentTimestamps?: boolean;
+    preparationValidationError?: string | null;
     serviceStatus: "Unserved" | "Served";
     servedAtUtc: string | null;
 }

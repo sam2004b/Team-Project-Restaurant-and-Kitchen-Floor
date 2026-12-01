@@ -29,6 +29,17 @@ function money(amount: number | null | undefined, currency?: string | null): str
   return `${amount.toFixed(2)} ${currency || ""}`.trim();
 }
 
+function preparationDuration(seconds: number | null): string {
+  if (seconds == null) return "—";
+  const roundedSeconds = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(roundedSeconds / 3600);
+  const minutes = Math.floor((roundedSeconds % 3600) / 60);
+  const remainingSeconds = roundedSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${remainingSeconds}s`;
+  if (minutes > 0) return `${minutes}m ${remainingSeconds}s`;
+  return `${remainingSeconds}s`;
+}
+
 function readableJson(json: string | null | undefined): string | null {
   if (!json) return null;
   try {
@@ -265,6 +276,48 @@ export default function AdminOrderHistoryPage() {
                   </div>
                 ))}
               </div>
+              {details.items.length > 0 && (
+                <section className="admin-preparation-report" aria-labelledby={`admin-preparation-report-${details.id}`}>
+                  <div className="admin-history-section-title">
+                    <h3 id={`admin-preparation-report-${details.id}`}>Dish preparation times</h3>
+                    <span>{details.items.filter((item) => item.kitchenSubmissionId != null).length} kitchen items</span>
+                  </div>
+                  <div className="admin-preparation-table-wrap">
+                    <table className="admin-preparation-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Dish</th>
+                          <th scope="col">Started</th>
+                          <th scope="col">Ready</th>
+                          <th scope="col">Duration</th>
+                          <th scope="col">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {details.items.map((item) => (
+                          <tr key={item.id}>
+                            <td><strong>{item.dishName}</strong><small>× {item.quantity}</small></td>
+                            <td>{dateLabel(item.preparationStartedAtUtc)}</td>
+                            <td>{dateLabel(item.readyAtUtc)}</td>
+                            <td>{preparationDuration(item.preparationDurationSeconds ?? null)}</td>
+                            <td>
+                              <span className={`admin-preparation-status status-${(item.preparationMeasurementStatus ?? "NotStarted").toLowerCase()}`}>
+                                {(item.preparationMeasurementStatus ?? "NotStarted") === "NotStarted" ? "Not started"
+                                  : item.preparationMeasurementStatus === "InProgress" ? "In progress"
+                                  : item.preparationMeasurementStatus === "Completed" ? "Completed"
+                                  : "Invalid"}
+                              </span>
+                              {item.preparationValidationError && (
+                                <small className="admin-preparation-error">{item.preparationValidationError}</small>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
               {details.bill && <div className="admin-history-bill"><span>Bill total</span><strong>{money(details.bill.totalAmount, details.bill.currencyCode)}</strong><span>{details.bill.paymentStatus}</span></div>}
               <div className="admin-history-section-title"><h3>Activity & audit trail</h3><span>{details.timeline.length} events</span></div>
               {details.timeline.length === 0 ? <p className="staff-help">No history events have been recorded for this order yet.</p> : (
