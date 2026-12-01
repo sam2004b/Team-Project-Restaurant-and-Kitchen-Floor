@@ -194,6 +194,10 @@ public sealed class OrderDraftPersistenceService
             return new(OrderWriteStatus.NotAccessible);
         if (!RestaurantOrderStates.IsActive(order.Status))
             return new(OrderWriteStatus.OrderNotOpen, order.Id);
+        if (await _db.Bills.AnyAsync(b => b.RestaurantId == restaurantId &&
+            b.OrderId == order.Id && b.SplitAllocationsJson != null, ct))
+            return new(OrderWriteStatus.OrderNotOpen, order.Id,
+                Error: "An order with a split bill cannot be changed.");
         if (reason is not null && !IsValidReason(reason))
             return new(OrderWriteStatus.InvalidReason, order.Id, Error: "A reason of 1 to 500 characters is required.");
 
@@ -255,6 +259,10 @@ public sealed class OrderDraftPersistenceService
             return new(OrderWriteStatus.NotAccessible);
         if (!RestaurantOrderStates.IsActive(order.Status))
             return new(OrderWriteStatus.OrderNotOpen, order.Id);
+        if (await _db.Bills.AnyAsync(b => b.RestaurantId == restaurantId &&
+            b.OrderId == order.Id && b.SplitAllocationsJson != null, ct))
+            return new(OrderWriteStatus.OrderNotOpen, order.Id,
+                Error: "An order with a split bill cannot be changed.");
 
         var item = await _db.OrderItems.SingleOrDefaultAsync(
             i => i.Id == itemId && i.OrderId == orderId, ct);
@@ -300,6 +308,10 @@ public sealed class OrderDraftPersistenceService
             return new(OrderWriteStatus.NotAccessible);
         if (!RestaurantOrderStates.IsActive(order.Status))
             return new(OrderWriteStatus.OrderNotOpen, order.Id);
+        if (await _db.Bills.AnyAsync(b => b.RestaurantId == restaurantId &&
+            b.OrderId == order.Id && b.SplitAllocationsJson != null, ct))
+            return new(OrderWriteStatus.OrderNotOpen, order.Id,
+                Error: "An order with a split bill cannot be changed.");
 
         var item = await _db.OrderItems.SingleOrDefaultAsync(
             i => i.Id == itemId && i.OrderId == orderId, ct);
@@ -343,6 +355,10 @@ public sealed class OrderDraftPersistenceService
             return new(OrderWriteStatus.OrderNotOpen, order.Id);
         if (!RestaurantOrderStates.IsActive(order.Status))
             return new(OrderWriteStatus.OrderNotOpen, order.Id);
+        if (await _db.Bills.AnyAsync(b => b.RestaurantId == restaurantId &&
+            b.OrderId == order.Id && b.SplitAllocationsJson != null, ct))
+            return new(OrderWriteStatus.OrderNotOpen, order.Id,
+                Error: "An order with a split bill cannot be changed.");
 
         var items = await _db.OrderItems.Where(i => i.OrderId == orderId)
             .OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id).ToListAsync(ct);
