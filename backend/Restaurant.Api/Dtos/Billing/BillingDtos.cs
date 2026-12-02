@@ -42,7 +42,7 @@ public sealed record PaymentDto(
 public sealed record BillDetailsDto(
     int Id,
     int OrderId,
-    int DiningTableId,
+    int? DiningTableId,
     string CurrencyCode,
     decimal SubtotalAmount,
     decimal TaxAmount,
