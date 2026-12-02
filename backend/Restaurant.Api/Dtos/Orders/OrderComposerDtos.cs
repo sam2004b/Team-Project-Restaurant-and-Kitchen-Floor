@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using Restaurant.Api.Models;
 
 namespace Restaurant.Api.Dtos.Orders;
 
@@ -69,7 +70,8 @@ public sealed record OrderDetailsDto(
     IReadOnlyList<OrderItemDetailsDto> Items,
     DateTime? PaidAtUtc = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    int? SeatNumber = null);
+    int? SeatNumber = null,
+    string OrderType = RestaurantOrderTypes.DineIn);
 
 public sealed record KitchenSubmissionDto(
     int Id,
@@ -80,4 +82,5 @@ public sealed record KitchenSubmissionDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     int? SeatNumber = null,
     // Public number configured by the restaurant administrator (not the PK).
-    int? TableNumber = null);
+    int? TableNumber = null,
+    string OrderType = RestaurantOrderTypes.DineIn);

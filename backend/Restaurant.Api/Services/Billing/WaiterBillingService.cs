@@ -309,6 +309,15 @@ public sealed class WaiterBillingService
         if (order is null)
             return null;
 
+        if (order.OrderType == RestaurantOrderTypes.Takeaway)
+        {
+            var ownerIsActiveWaiter = await _db.StaffMemberships.AsNoTracking()
+                .AnyAsync(m => m.Id == membershipId && m.Id == order.CreatedByStaffMembershipId &&
+                    m.RestaurantId == restaurantId && m.Status == MembershipStatus.Active &&
+                    m.Role == StaffRoleNames.Waiter, ct);
+            return ownerIsActiveWaiter ? order : null;
+        }
+
         var assigned = await _db.TableStaffAssignments.AsNoTracking()
             .AnyAsync(a => a.RestaurantId == restaurantId &&
                 a.DiningTableId == order.DiningTableId &&
