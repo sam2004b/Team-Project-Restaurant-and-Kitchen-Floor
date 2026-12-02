@@ -25,14 +25,16 @@ public sealed class OrderDetailsQueryService
             .Where(o =>
                 o.RestaurantId == restaurantId &&
                 o.Id == orderId &&
-                _db.TableStaffAssignments.Any(a =>
-                    a.RestaurantId == restaurantId &&
-                    a.DiningTableId == o.DiningTableId &&
-                    a.StaffMembershipId == membershipId &&
-                    a.DiningTable.IsActive &&
-                    a.StaffMembership.RestaurantId == restaurantId &&
-                    a.StaffMembership.Role == StaffRoleNames.Waiter &&
-                    a.StaffMembership.Status == MembershipStatus.Active))
+                (o.OrderType == RestaurantOrderTypes.Takeaway
+                    ? o.CreatedByStaffMembershipId == membershipId
+                    : _db.TableStaffAssignments.Any(a =>
+                        a.RestaurantId == restaurantId &&
+                        a.DiningTableId == o.DiningTableId &&
+                        a.StaffMembershipId == membershipId &&
+                        a.DiningTable.IsActive &&
+                        a.StaffMembership.RestaurantId == restaurantId &&
+                        a.StaffMembership.Role == StaffRoleNames.Waiter &&
+                        a.StaffMembership.Status == MembershipStatus.Active)))
             .SingleOrDefaultAsync(ct);
 
         return order is null ? null : Project(order);
@@ -91,7 +93,8 @@ public sealed class OrderDetailsQueryService
             s.Items.OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id)
                 .Select(ProjectItem).ToList(),
             s.Order.SeatNumber,
-            s.Order.DiningTable?.TableNumber
+            s.Order.DiningTable?.TableNumber,
+            s.Order.OrderType
         )).ToList();
     }
 
@@ -127,5 +130,6 @@ public sealed class OrderDetailsQueryService
                 .OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id)
                 .Select(ProjectItem).ToList(),
             order.PaidAtUtc,
-            order.SeatNumber);
+            order.SeatNumber,
+            order.OrderType);
 }

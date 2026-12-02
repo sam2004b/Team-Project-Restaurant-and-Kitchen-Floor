@@ -31,6 +31,32 @@ public sealed class OrderComposerController : ControllerBase
         _kitchenUpdates = kitchenUpdates;
     }
 
+    /// <summary>Open a new takeaway order without assigning a dining table.</summary>
+    [HttpPost("takeaway/orders/open")]
+    public async Task<IActionResult> OpenTakeaway(CancellationToken ct)
+    {
+        var context = await GetContextAsync(ct);
+        if (context.Error is not null) return context.Error;
+
+        var result = await _drafts.CreateTakeawayAsync(
+            context.RestaurantId, context.MembershipId, ct);
+        if (result.Status != OrderWriteStatus.Created)
+            return WriteError(result);
+
+        var details = await _queries.GetForWaiterAsync(
+            context.RestaurantId, context.MembershipId, result.OrderId!.Value, ct);
+        var body = new
+        {
+            orderId = result.OrderId,
+            orderType = "Takeaway",
+            diningTableId = (int?)null,
+            seatNumber = (int?)null,
+            status = details?.Status ?? "Open"
+        };
+        return CreatedAtAction(nameof(Details),
+            new { orderId = result.OrderId }, body);
+    }
+
     // Legacy route kept for clients that have not added per-seat selection yet.
     [HttpPost("tables/{tableId:int}/orders/open")]
     public Task<IActionResult> Open(int tableId, CancellationToken ct) =>

@@ -61,6 +61,48 @@ public sealed class OrderDraftPersistenceService
         GetOrCreateOpenAsync(restaurantId, waiterMembershipId, tableId,
             seatNumber: null, ct);
 
+    /// <summary>Create a tableless takeaway order owned by the requesting waiter.</summary>
+    public async Task<OrderWriteResult> CreateTakeawayAsync(
+        int restaurantId, int waiterMembershipId, CancellationToken ct = default)
+    {
+        await using var tx = await LockRestaurantAsync(restaurantId, ct);
+        var waiterIsActive = await _db.StaffMemberships.AsNoTracking().AnyAsync(m =>
+            m.Id == waiterMembershipId && m.RestaurantId == restaurantId &&
+            m.Role == StaffRoleNames.Waiter && m.Status == MembershipStatus.Active, ct);
+        if (!waiterIsActive)
+            return new(OrderWriteStatus.NotAccessible);
+
+        var now = DateTime.UtcNow;
+        var order = new RestaurantOrder
+        {
+            RestaurantId = restaurantId,
+            DiningTableId = null,
+            SeatNumber = null,
+            OrderType = RestaurantOrderTypes.Takeaway,
+            CreatedByStaffMembershipId = waiterMembershipId,
+            Status = RestaurantOrderStates.Open,
+            CreatedAtUtc = now
+        };
+        _db.Orders.Add(order);
+        await _db.SaveChangesAsync(ct);
+        _db.OrderHistoryEvents.Add(new OrderHistoryEvent
+        {
+            RestaurantId = restaurantId,
+            DiningTableId = null,
+            OrderId = order.Id,
+            ActorStaffMembershipId = waiterMembershipId,
+            EventType = OrderHistoryEventTypes.OrderCreated,
+            OccurredAtUtc = now,
+            AfterValueJson = JsonSerializer.Serialize(new
+            {
+                order.Status, order.OrderType, order.DiningTableId, order.SeatNumber
+            })
+        });
+        await _db.SaveChangesAsync(ct);
+        await CommitAsync(tx, ct);
+        return new(OrderWriteStatus.Created, order.Id);
+    }
+
     /// <summary>
     /// Reuse the active order for a SPECIFIC seat, or create it.
     /// Restaurant row locking and the unique seat-scoped index prevent races.
@@ -536,7 +578,13 @@ public sealed class OrderDraftPersistenceService
         var order = await _db.Orders.SingleOrDefaultAsync(o =>
             o.Id == orderId && o.RestaurantId == restaurantId, ct);
 
-        if (order is null || !order.DiningTableId.HasValue || !await HasCurrentAssignmentAsync(
+        if (order is null)
+            return null;
+
+        if (order.OrderType == RestaurantOrderTypes.Takeaway)
+            return order.CreatedByStaffMembershipId == membershipId ? order : null;
+
+        if (!order.DiningTableId.HasValue || !await HasCurrentAssignmentAsync(
                 restaurantId, membershipId, order.DiningTableId.Value, ct))
             return null;
 
