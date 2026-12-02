@@ -9,7 +9,7 @@ public sealed class OrderChangeAudit
 {
     public long Id { get; set; }
     public int RestaurantId { get; set; }
-    public int DiningTableId { get; set; }
+    public int? DiningTableId { get; set; }
     public int OrderId { get; set; }
 
     // Null means an order-level change; otherwise identifies the affected line.
