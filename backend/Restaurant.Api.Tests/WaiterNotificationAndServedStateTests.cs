@@ -203,7 +203,7 @@ public sealed class WaiterNotificationAndServedStateTests
         Assert.Contains(notification.GetForeignKeys(), fk =>
             fk.PrincipalEntityType.ClrType == typeof(RestaurantOrder) &&
             fk.Properties.Select(p => p.Name).SequenceEqual(
-                new[] { "RestaurantId", "DiningTableId", "OrderId" }));
+                new[] { "RestaurantId", "OrderId" }));
         Assert.Contains(notification.GetForeignKeys(), fk =>
             fk.PrincipalEntityType.ClrType == typeof(RestaurantOrderItem) &&
             fk.Properties.Select(p => p.Name).SequenceEqual(
