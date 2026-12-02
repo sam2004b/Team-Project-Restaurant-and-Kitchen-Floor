@@ -101,7 +101,7 @@ public sealed class OrderHistoryQueryService
             {
                 o.Id,
                 o.DiningTableId,
-                tableNumber = o.DiningTable.TableNumber,
+                tableNumber = o.DiningTable == null ? (int?)null : o.DiningTable.TableNumber,
                 o.SeatNumber,
                 o.Status,
                 o.CreatedByStaffMembershipId,
@@ -200,7 +200,7 @@ public sealed class OrderHistoryQueryService
                 o.Id,
                 o.RestaurantId,
                 o.DiningTableId,
-                tableNumber = o.DiningTable.TableNumber,
+                tableNumber = o.DiningTable == null ? (int?)null : o.DiningTable.TableNumber,
                 o.SeatNumber,
                 o.Status,
                 o.CreatedByStaffMembershipId,
