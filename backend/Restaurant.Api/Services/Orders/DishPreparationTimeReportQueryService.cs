@@ -49,7 +49,7 @@ public sealed class DishPreparationTimeReportQueryService
                 orderId = item.OrderId,
                 item.DishId,
                 dishName = item.DishNameSnapshot,
-                tableNumber = item.Order.DiningTable.TableNumber,
+                tableNumber = item.Order.DiningTable == null ? (int?)null : item.Order.DiningTable.TableNumber,
                 item.Quantity,
                 item.PreparationStatus,
                 item.PreparationStartedAtUtc,

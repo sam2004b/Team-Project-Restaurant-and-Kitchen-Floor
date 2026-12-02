@@ -91,7 +91,7 @@ public sealed class OrderDetailsQueryService
             s.Items.OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id)
                 .Select(ProjectItem).ToList(),
             s.Order.SeatNumber,
-            s.Order.DiningTable.TableNumber
+            s.Order.DiningTable?.TableNumber
         )).ToList();
     }
 

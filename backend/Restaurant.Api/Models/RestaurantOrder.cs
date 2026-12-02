@@ -5,11 +5,12 @@ public sealed class RestaurantOrder
 {
     public int Id { get; set; }
     public int RestaurantId { get; set; }
-    public int DiningTableId { get; set; }
+    public int? DiningTableId { get; set; }
+    public string OrderType { get; set; } = RestaurantOrderTypes.DineIn;
 
     // Optional for historical orders. New per-seat orders use 1..DiningTable.SeatCount.
     public int? SeatNumber { get; set; }
-    public DiningTable DiningTable { get; set; } = null!;
+    public DiningTable? DiningTable { get; set; }
 
     // Historical creator: table reassignment never rewrites this ID.
     public int CreatedByStaffMembershipId { get; set; }
@@ -41,4 +42,10 @@ public static class RestaurantOrderStates
 
     public static bool IsActive(string status) =>
         status is Open or Sent;
+}
+
+public static class RestaurantOrderTypes
+{
+    public const string DineIn = "DineIn";
+    public const string Takeaway = "Takeaway";
 }

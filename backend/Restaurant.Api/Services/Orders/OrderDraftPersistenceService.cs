@@ -536,8 +536,8 @@ public sealed class OrderDraftPersistenceService
         var order = await _db.Orders.SingleOrDefaultAsync(o =>
             o.Id == orderId && o.RestaurantId == restaurantId, ct);
 
-        if (order is null || !await HasCurrentAssignmentAsync(
-                restaurantId, membershipId, order.DiningTableId, ct))
+        if (order is null || !order.DiningTableId.HasValue || !await HasCurrentAssignmentAsync(
+                restaurantId, membershipId, order.DiningTableId.Value, ct))
             return null;
 
         return order;

@@ -9,7 +9,7 @@ public sealed class Bill
 {
     public int Id { get; set; }
     public int RestaurantId { get; set; }
-    public int DiningTableId { get; set; }
+    public int? DiningTableId { get; set; }
     public int OrderId { get; set; }
     public RestaurantOrder Order { get; set; } = null!;
 

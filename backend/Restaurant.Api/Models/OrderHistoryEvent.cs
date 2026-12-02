@@ -10,7 +10,7 @@ public sealed class OrderHistoryEvent
 {
     public long Id { get; set; }
     public int RestaurantId { get; set; }
-    public int DiningTableId { get; set; }
+    public int? DiningTableId { get; set; }
     public int OrderId { get; set; }
     public int? OrderItemId { get; set; }
 

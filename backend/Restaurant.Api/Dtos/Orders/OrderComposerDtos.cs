@@ -61,7 +61,7 @@ public sealed record OrderItemDetailsDto(
 public sealed record OrderDetailsDto(
     int Id,
     int RestaurantId,
-    int DiningTableId,
+    int? DiningTableId,
     int CreatedByStaffMembershipId,
     string Status,
     DateTime CreatedAtUtc,
@@ -74,7 +74,7 @@ public sealed record OrderDetailsDto(
 public sealed record KitchenSubmissionDto(
     int Id,
     int OrderId,
-    int DiningTableId,
+    int? DiningTableId,
     DateTime SentAtUtc,
     IReadOnlyList<OrderItemDetailsDto> Items,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
