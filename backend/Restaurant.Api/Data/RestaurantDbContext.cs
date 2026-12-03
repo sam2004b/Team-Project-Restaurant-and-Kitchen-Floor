@@ -37,6 +37,8 @@ namespace Restaurant.Api.Data
         public DbSet<RestaurantSettings> RestaurantSettings =>
             Set<RestaurantSettings>();
 
+        public DbSet<Reservation> Reservations => Set<Reservation>();
+
         public DbSet<DiningTable> DiningTables =>
             Set<DiningTable>();
 
@@ -400,6 +402,23 @@ namespace Restaurant.Api.Data
                     t.RestaurantId,
                     t.TableNumber
                 }).IsUnique();
+            });
+
+            modelBuilder.Entity<Reservation>(entity =>
+            {
+                entity.ToTable("reservations", table =>
+                {
+                    table.HasCheckConstraint("CK_reservations_period", "\"EndsAtUtc\" > \"StartsAtUtc\"");
+                    table.HasCheckConstraint("CK_reservations_party_size", "\"PartySize\" > 0");
+                    table.HasCheckConstraint("CK_reservations_status", "\"Status\" IN ('Confirmed', 'Cancelled', 'Completed')");
+                });
+                entity.HasKey(r => r.Id);
+                entity.Property(r => r.Status).IsRequired().HasMaxLength(16);
+                entity.HasOne(r => r.DiningTable).WithMany()
+                    .HasForeignKey(r => new { r.RestaurantId, r.DiningTableId })
+                    .HasPrincipalKey(t => new { t.RestaurantId, t.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(r => new { r.RestaurantId, r.DiningTableId, r.StartsAtUtc });
             });
 
             modelBuilder.Entity<TableStaffAssignment>(entity =>

@@ -679,6 +679,26 @@ namespace Restaurant.Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Restaurant.Api.Models.Reservation", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("integer");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    b.Property<int>("RestaurantId").HasColumnType("integer");
+                    b.Property<int>("DiningTableId").HasColumnType("integer");
+                    b.Property<DateTime>("StartsAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("EndsAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<int>("PartySize").HasColumnType("integer");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
+                    b.HasKey("Id");
+                    b.HasIndex("RestaurantId", "DiningTableId", "StartsAtUtc");
+                    b.ToTable("reservations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_reservations_period", "\"EndsAtUtc\" > \"StartsAtUtc\"");
+                            t.HasCheckConstraint("CK_reservations_party_size", "\"PartySize\" > 0");
+                            t.HasCheckConstraint("CK_reservations_status", "\"Status\" IN ('Confirmed', 'Cancelled', 'Completed')");
+                        });
+                });
+
             modelBuilder.Entity("Restaurant.Api.Models.RestaurantOrder", b =>
                 {
                     b.Property<int>("Id")
@@ -1266,6 +1286,17 @@ namespace Restaurant.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Restaurant.Api.Models.Reservation", b =>
+                {
+                    b.HasOne("Restaurant.Api.Models.DiningTable", "DiningTable")
+                        .WithMany()
+                        .HasForeignKey("RestaurantId", "DiningTableId")
+                        .HasPrincipalKey("RestaurantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                    b.Navigation("DiningTable");
                 });
 
             modelBuilder.Entity("Restaurant.Api.Models.RestaurantOrder", b =>
