@@ -121,7 +121,7 @@ public sealed class WaiterBillingController : ControllerBase
         result.Status switch
         {
             BillingOperationStatus.NotFound => NotFound(new { error = "Bill or order not found." }),
-            BillingOperationStatus.NotAccessible => NotFound(new { error = "Order or bill not found for an assigned table." }),
+            BillingOperationStatus.NotAccessible => NotFound(new { error = "Order or bill not found or is not accessible to this waiter." }),
             BillingOperationStatus.OrderNotPayable => Conflict(new { error = result.Error }),
             BillingOperationStatus.EmptyOrder => Conflict(new { error = result.Error }),
             BillingOperationStatus.InvalidRequest => BadRequest(new { error = result.Error ?? "Invalid billing request." }),

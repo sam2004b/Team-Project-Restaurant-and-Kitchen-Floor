@@ -53,7 +53,8 @@ public sealed class WaiterNotificationsController : ControllerBase
                 readAtUtc = n.ReadAtUtc,
                 dishName = n.OrderItem.DishNameSnapshot,
                 quantity = n.OrderItem.Quantity,
-                tableNumber = n.Order.DiningTable.TableNumber,
+                tableNumber = n.Order.DiningTable == null ? (int?)null : n.Order.DiningTable.TableNumber,
+                orderType = n.Order.OrderType,
                 n.DiningTableId,
                 preparationStatus = n.OrderItem.PreparationStatus,
                 serviceStatus = n.OrderItem.ServiceStatus
@@ -89,19 +90,36 @@ public sealed class WaiterNotificationsController : ControllerBase
         if (item is null)
             return NotFound();
 
-        // Check CURRENT assignment in the same restaurant. Historical
-        // notification ownership alone must not grant access after reassignment.
-        bool currentlyAssigned = await _db.TableStaffAssignments.AnyAsync(a =>
-            a.RestaurantId == restaurantId &&
-            a.DiningTableId == item.Order.DiningTableId &&
-            a.StaffMembershipId == membershipId &&
-            a.StaffMembership.RestaurantId == restaurantId &&
-            a.StaffMembership.Status == MembershipStatus.Active &&
-            a.StaffMembership.Role == StaffRoleNames.Waiter &&
-            a.DiningTable.RestaurantId == restaurantId &&
-            a.DiningTable.IsActive, ct);
+        // Takeaway orders have no table assignment. The waiter who created
+        // the takeaway order owns its service workflow. Dine-in orders still
+        // require the waiter's current assignment to the active table.
+        bool currentlyAuthorized;
+        if (item.Order.OrderType == RestaurantOrderTypes.Takeaway)
+        {
+            currentlyAuthorized =
+                item.Order.CreatedByStaffMembershipId == membershipId &&
+                await _db.StaffMemberships.AsNoTracking().AnyAsync(m =>
+                    m.Id == membershipId &&
+                    m.RestaurantId == restaurantId &&
+                    m.Status == MembershipStatus.Active &&
+                    m.Role == StaffRoleNames.Waiter, ct);
+        }
+        else
+        {
+            // Historical notification ownership alone must not grant access
+            // after a dine-in table has been reassigned.
+            currentlyAuthorized = await _db.TableStaffAssignments.AnyAsync(a =>
+                a.RestaurantId == restaurantId &&
+                a.DiningTableId == item.Order.DiningTableId &&
+                a.StaffMembershipId == membershipId &&
+                a.StaffMembership.RestaurantId == restaurantId &&
+                a.StaffMembership.Status == MembershipStatus.Active &&
+                a.StaffMembership.Role == StaffRoleNames.Waiter &&
+                a.DiningTable.RestaurantId == restaurantId &&
+                a.DiningTable.IsActive, ct);
+        }
 
-        if (!currentlyAssigned)
+        if (!currentlyAuthorized)
             return NotFound();
 
         if (item.PreparationStatus != DishPreparationStates.Ready)
@@ -133,7 +151,8 @@ public sealed class WaiterNotificationsController : ControllerBase
             item.OrderId,
             item.DishId,
             dishName = item.DishNameSnapshot,
-            tableNumber = item.Order.DiningTable.TableNumber,
+            tableNumber = item.Order.DiningTable?.TableNumber,
+            orderType = item.Order.OrderType,
             serviceStatus = item.ServiceStatus,
             item.ServedAtUtc
         });

@@ -110,20 +110,35 @@ public sealed class KitchenOrdersController : ControllerBase
             item.PreparationStatus = DishPreparationStates.Ready;
             item.ReadyAtUtc = now;
 
-            // Create one durable notification for the waiter currently
-            // assigned to this table. The unique database index on
-            // (OrderItemId, WaiterStaffMembershipId) prevents duplicates.
-            var assignedWaiterId = await _db.TableStaffAssignments
-                .Where(a =>
-                    a.RestaurantId == restaurantId &&
-                    a.DiningTableId == item.Order.DiningTableId &&
-                    a.StaffMembership.RestaurantId == restaurantId &&
-                    a.StaffMembership.Status == MembershipStatus.Active &&
-                    a.StaffMembership.Role == StaffRoleNames.Waiter &&
-                    a.DiningTable.RestaurantId == restaurantId &&
-                    a.DiningTable.IsActive)
-                .Select(a => (int?)a.StaffMembershipId)
-                .SingleOrDefaultAsync(ct);
+            // Create one durable notification for the waiter responsible
+            // for this order. Dine-in uses the current table assignment;
+            // takeaway has no table, so its creating waiter owns service.
+            int? assignedWaiterId;
+            if (item.Order.OrderType == RestaurantOrderTypes.Takeaway)
+            {
+                assignedWaiterId = await _db.StaffMemberships.AsNoTracking()
+                    .Where(m =>
+                        m.Id == item.Order.CreatedByStaffMembershipId &&
+                        m.RestaurantId == restaurantId &&
+                        m.Status == MembershipStatus.Active &&
+                        m.Role == StaffRoleNames.Waiter)
+                    .Select(m => (int?)m.Id)
+                    .SingleOrDefaultAsync(ct);
+            }
+            else
+            {
+                assignedWaiterId = await _db.TableStaffAssignments
+                    .Where(a =>
+                        a.RestaurantId == restaurantId &&
+                        a.DiningTableId == item.Order.DiningTableId &&
+                        a.StaffMembership.RestaurantId == restaurantId &&
+                        a.StaffMembership.Status == MembershipStatus.Active &&
+                        a.StaffMembership.Role == StaffRoleNames.Waiter &&
+                        a.DiningTable.RestaurantId == restaurantId &&
+                        a.DiningTable.IsActive)
+                    .Select(a => (int?)a.StaffMembershipId)
+                    .SingleOrDefaultAsync(ct);
+            }
 
             if (assignedWaiterId.HasValue)
             {
