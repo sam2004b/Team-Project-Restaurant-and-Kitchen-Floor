@@ -52,6 +52,17 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
+function formatNotificationLocation(
+  notification: Pick<WaiterNotificationResponse, "orderId" | "orderType" | "diningTableId" | "tableNumber">,
+): string {
+  if (notification.orderType === "Takeaway" || notification.diningTableId === null) {
+    return `Takeaway · Order #${notification.orderId}`;
+  }
+  return notification.tableNumber === null
+    ? `Order #${notification.orderId}`
+    : `Table ${notification.tableNumber} · Order #${notification.orderId}`;
+}
+
 function isPositiveWholeNumber(value: string): boolean {
   const parsed = Number(value);
   return value.trim().length > 0 && Number.isSafeInteger(parsed) && parsed > 0;
@@ -226,7 +237,7 @@ function WaiterOrderPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historySearch, setHistorySearch] = useState("");
-  const [historyStatusFilter, setHistoryStatusFilter] = useState<"All" | "Closed" | "Legacy">("All");
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<"All" | "Closed" | "Cancelled" | "Legacy">("All");
   const [historyTableFilter, setHistoryTableFilter] = useState("all");
   const [historyDateFilter, setHistoryDateFilter] = useState("");
   const [orderSubmissions, setOrderSubmissions] = useState<KitchenSubmissionResponse[]>([]);
@@ -312,7 +323,8 @@ function WaiterOrderPage() {
     [orderHistory],
   );
   const historicalOrderEntries = useMemo(
-    () => orderHistory.filter((entry) => entry.status === "Closed" || entry.status === "Legacy"),
+    () => orderHistory.filter((entry) =>
+      entry.status === "Closed" || entry.status === "Cancelled" || entry.status === "Legacy"),
     [orderHistory],
   );
   const filteredHistoricalOrders = useMemo(() => {
@@ -415,11 +427,13 @@ function WaiterOrderPage() {
         timestamp: order.paidAtUtc,
         kind: "closed",
       });
-    } else if (order.status === "Closed") {
+    } else if (order.status === "Closed" || order.status === "Cancelled") {
       events.push({
         id: `order-closed-${order.id}`,
-        title: "Order closed",
-        description: "The order is closed. The current API does not return a close timestamp or cancellation reason for this order.",
+        title: order.status === "Cancelled" ? "Order cancelled" : "Order closed",
+        description: order.status === "Cancelled"
+          ? "The order was cancelled. The current API does not return a cancellation timestamp or reason for this order."
+          : "The order is closed. The current API does not return a close timestamp for this order.",
         timestamp: null,
         kind: "closed",
       });
@@ -909,8 +923,9 @@ function WaiterOrderPage() {
         setOrderHistory((current) => current.map((entry) => entry.id === order.id
           ? { ...entry, status: "Closed" }
           : entry));
-        const availableSeatLabel = order.seatNumber != null ? `Seat ${order.seatNumber}` : "The seat";
-        setNotice(`Order #${order.id} is fully paid and closed. It has moved to Order history, and ${availableSeatLabel} is available for a new order.`);
+        setNotice(order.orderType === "Takeaway"
+          ? `Takeaway order #${order.id} is fully paid and closed. No table was occupied or released.`
+          : `Order #${order.id} is fully paid and closed. It has moved to Order history, and ${order.seatNumber != null ? `seat ${order.seatNumber}` : "the seat"} is available for a new order.`);
         void refreshOrderHistory(false);
       }
     } catch (caughtError) {
@@ -1195,7 +1210,7 @@ function WaiterOrderPage() {
       const opened = await openTakeawayOrder();
       await refreshOrder(opened.orderId, null);
       void refreshOrderHistory(false);
-      setNotice(`Takeaway order #${opened.orderId} opened.`);
+      setNotice(`Takeaway order #${opened.orderId} opened. No table or seat was reserved.`);
     } catch (caughtError) {
       setError(getErrorMessage(caughtError, "Could not open a takeaway order."));
     } finally {
@@ -1615,7 +1630,7 @@ function WaiterOrderPage() {
                 {notificationLoading ? "Refreshing..." : "Refresh notifications"}
               </button>
             </div>
-            <p className="staff-help">Newly prepared dishes for your assigned tables. Mark each dish served after delivery.</p>
+            <p className="staff-help">Newly prepared dishes for your assigned tables and takeaway orders you opened. Mark each dish served after delivery.</p>
             {notificationError && <p className="staff-notice error" role="alert">{notificationError}<button type="button" className="staff-text-button" onClick={() => void refreshNotifications(true)}>Try again</button></p>}
             {notificationLoading && notifications.length === 0 ? (
               <div className="waiter-notification-loading" role="status" aria-busy="true"><span className="admin-spinner" /> Loading ready dishes...</div>
@@ -1628,7 +1643,7 @@ function WaiterOrderPage() {
                     <div className="waiter-notification-main">
                       <span className={`waiter-notification-status ${notification.serviceStatus === "Served" ? "served" : "ready"}`}>{notification.serviceStatus === "Served" ? "Served" : "Ready to deliver"}</span>
                       <strong>{notification.dishName}{notification.quantity > 1 ? ` × ${notification.quantity}` : ""}</strong>
-                      <span className="waiter-notification-table">Table {notification.tableNumber} · Order #{notification.orderId}</span>
+                      <span className="waiter-notification-table">{formatNotificationLocation(notification)}</span>
                       <time dateTime={notification.createdAtUtc}>{new Date(notification.createdAtUtc).toLocaleTimeString()}</time>
                     </div>
                     <button type="button" className="kitchen-status-button ready" disabled={servingItemId !== null || notification.serviceStatus === "Served"} onClick={() => void handleMarkServed(notification)}>
@@ -1642,7 +1657,7 @@ function WaiterOrderPage() {
         )}
         {readyToast && authorized && (
           <aside className="waiter-ready-toast" role="status" aria-live="polite">
-            <div><span className="waiter-toast-kicker">Dish ready</span><strong>{readyToast.dishName}</strong><span>Table {readyToast.tableNumber}{readyToast.quantity > 1 ? ` · × ${readyToast.quantity}` : ""}</span></div>
+            <div><span className="waiter-toast-kicker">Dish ready</span><strong>{readyToast.dishName}</strong><span>{formatNotificationLocation(readyToast)}{readyToast.quantity > 1 ? ` · × ${readyToast.quantity}` : ""}</span></div>
             <button type="button" aria-label="Dismiss ready dish notification" onClick={() => setReadyToast(null)}>×</button>
           </aside>
         )}
@@ -1840,9 +1855,10 @@ function WaiterOrderPage() {
                 </label>
                 <label>
                   Status
-                  <select value={historyStatusFilter} onChange={(event) => setHistoryStatusFilter(event.target.value as "All" | "Closed" | "Legacy")}>
+                  <select value={historyStatusFilter} onChange={(event) => setHistoryStatusFilter(event.target.value as "All" | "Closed" | "Cancelled" | "Legacy")}>
                     <option value="All">All history</option>
                     <option value="Closed">Closed</option>
+                    <option value="Cancelled">Cancelled</option>
                     <option value="Legacy">Legacy</option>
                   </select>
                 </label>
@@ -1929,7 +1945,7 @@ function WaiterOrderPage() {
                         ? `TAKEAWAY / ORDER #${order.id}`
                         : `TABLE ${activeTable?.tableNumber}${order.seatNumber ? ` / SEAT ${order.seatNumber}` : ""} / ORDER #${order.id}`}
                     </p>
-                    <h2 id="order-heading">{order.status === "Sent" ? "Sent to kitchen · Still active" : order.status === "Closed" ? "Order closed" : "Order draft"}</h2>
+                    <h2 id="order-heading">{order.status === "Sent" ? "Sent to kitchen · Still active" : order.status === "Cancelled" ? "Order cancelled" : order.status === "Closed" ? "Order closed" : "Order draft"}</h2>
                   </div>
                   <div className="order-header-actions">
                     <button
@@ -2089,7 +2105,7 @@ function WaiterOrderPage() {
                   </div>
                 )}
 
-                {order.status === "Closed" && (
+                {(order.status === "Closed" || order.status === "Cancelled") && (
                   <p className="staff-help">This order is closed and cannot be changed.</p>
                 )}
 
@@ -2346,11 +2362,15 @@ function WaiterOrderPage() {
                       <strong>{order.items.length === 0
                         ? "This order has no items yet"
                         : allItemsServed ? "All dishes served — ready to bill"
-                        : "Complete table service before billing"}</strong>
+                        : order.orderType === "Takeaway"
+                          ? "Takeaway dishes must be marked served before billing"
+                          : "Complete table service before billing"}</strong>
                       <p>{order.items.length === 0
                         ? "Add and serve at least one dish before preparing the bill."
                         : !allItemsServed
-                          ? `${servedItemCount} of ${order.items.length} dish lines served. The bill becomes available once every dish has been marked Served.`
+                          ? order.orderType === "Takeaway"
+                            ? `${servedItemCount} of ${order.items.length} dish lines served. The waiter workspace cannot mark takeaway dishes served yet, so the billing checks cannot be completed.`
+                            : `${servedItemCount} of ${order.items.length} dish lines served. The bill becomes available once every dish has been marked Served.`
                           : "All dishes are served. Prepare the bill to review the total and collect payment."}</p>
                       {!allItemsServed && order.items.length > 0 && (
                         <ul className="waiter-unserved-dishes">
@@ -2700,7 +2720,7 @@ function WaiterOrderPage() {
                         <strong>Payment complete</strong>
                         <span>This bill is fully paid. Order #{bill.orderId} is closed.</span>
                       </div>
-                    ) : order.status === "Closed" ? (
+                    ) : order.status === "Closed" || order.status === "Cancelled" ? (
                       <div className="waiter-billing-state error" role="status">
                         <strong>Payment cannot be recorded for this closed order.</strong>
                         <span>The backend only accepts payments while the order remains active. Contact a manager to resolve the outstanding balance.</span>

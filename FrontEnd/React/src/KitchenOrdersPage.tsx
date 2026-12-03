@@ -12,8 +12,11 @@ import "./kitchen-dashboard.css";
 
 type QueueFilter = "active" | "new" | "preparing" | "ready" | "all";
 type SortMode = "oldest" | "newest";
-type TableQueue = {
-  tableId: number;
+type KitchenQueue = {
+  key: string;
+  orderId: number;
+  orderType: "DineIn" | "Takeaway";
+  tableId: number | null;
   tableNumber: number | null;
   submissions: KitchenSubmissionResponse[];
   firstSentAt: string;
@@ -38,17 +41,23 @@ function matchesFilter(item: OrderItemDetailsResponse, filter: QueueFilter): boo
   return item.preparationStatus === "Ready";
 }
 
-function tableQueuesFrom(orders: KitchenSubmissionResponse[]): TableQueue[] {
-  const groups = new Map<number, KitchenSubmissionResponse[]>();
+function kitchenQueuesFrom(orders: KitchenSubmissionResponse[]): KitchenQueue[] {
+  const groups = new Map<string, KitchenSubmissionResponse[]>();
   for (const submission of orders) {
-    groups.set(submission.diningTableId, [...(groups.get(submission.diningTableId) ?? []), submission]);
+    const key = submission.diningTableId === null
+      ? `takeaway:${submission.orderId}`
+      : `table:${submission.diningTableId}`;
+    groups.set(key, [...(groups.get(key) ?? []), submission]);
   }
-  return [...groups.entries()].map(([tableId, submissions]) => {
+  return [...groups.entries()].map(([key, submissions]) => {
     const sorted = [...submissions].sort((a, b) =>
       Date.parse(a.sentAtUtc) - Date.parse(b.sentAtUtc) || a.id - b.id);
     const items = sorted.flatMap((submission) => submission.items);
     return {
-      tableId,
+      key,
+      orderId: sorted[0].orderId,
+      orderType: sorted[0].orderType,
+      tableId: sorted[0].diningTableId,
       tableNumber: sorted.find((submission) => Number.isInteger(submission.tableNumber) && (submission.tableNumber ?? 0) > 0)?.tableNumber ?? null,
       submissions: sorted,
       firstSentAt: sorted[0]?.sentAtUtc ?? "",
@@ -179,11 +188,11 @@ function KitchenOrdersPage() {
     }
   };
 
-  const tableQueues = useMemo(() => tableQueuesFrom(orders), [orders]);
-  const totalNew = tableQueues.reduce((sum, table) => sum + table.newCount, 0);
-  const totalPreparing = tableQueues.reduce((sum, table) => sum + table.preparingCount, 0);
-  const totalReady = tableQueues.reduce((sum, table) => sum + table.readyCount, 0);
-  const activeTables = tableQueues.filter((table) => table.newCount + table.preparingCount > 0).length;
+  const kitchenQueues = useMemo(() => kitchenQueuesFrom(orders), [orders]);
+  const totalNew = kitchenQueues.reduce((sum, queue) => sum + queue.newCount, 0);
+  const totalPreparing = kitchenQueues.reduce((sum, queue) => sum + queue.preparingCount, 0);
+  const totalReady = kitchenQueues.reduce((sum, queue) => sum + queue.readyCount, 0);
+  const activeQueues = kitchenQueues.filter((queue) => queue.newCount + queue.preparingCount > 0).length;
   const filterOptions: { value: QueueFilter; label: string; count: number }[] = [
     { value: "active", label: "In progress", count: totalNew + totalPreparing },
     { value: "new", label: "To start", count: totalNew },
@@ -193,22 +202,24 @@ function KitchenOrdersPage() {
   ];
   const visibleTables = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return tableQueues.map((table) => {
-      const number = table.tableNumber;
+    return kitchenQueues.map((queue) => {
+      const number = queue.tableNumber;
       const tableMatches = number !== null && (`table ${number}`.includes(query) || String(number) === query);
-      const matchingSubmissions = table.submissions.flatMap((submission) => {
+      const orderMatches = `takeaway order ${queue.orderId}`.includes(query) ||
+        `order ${queue.orderId}`.includes(query);
+      const matchingSubmissions = queue.submissions.flatMap((submission) => {
         const ticketMatches = `ticket ${submission.id}`.includes(query) || `order ${submission.orderId}`.includes(query);
         const items = submission.items.filter((item) => matchesFilter(item, filter) &&
-          (!query || tableMatches || ticketMatches || item.dishName.toLowerCase().includes(query) ||
+          (!query || tableMatches || orderMatches || ticketMatches || item.dishName.toLowerCase().includes(query) ||
             item.specialRequest?.toLowerCase().includes(query)));
         return items.length ? [{ ...submission, items }] : [];
       });
-      return { ...table, submissions: matchingSubmissions };
+      return { ...queue, submissions: matchingSubmissions };
     }).filter((table) => table.submissions.length > 0).sort((a, b) => {
       const delta = Date.parse(a.firstSentAt) - Date.parse(b.firstSentAt);
       return sortMode === "oldest" ? delta : -delta;
     });
-  }, [tableQueues, filter, search, sortMode]);
+  }, [kitchenQueues, filter, search, sortMode]);
 
 
   return (
@@ -217,7 +228,7 @@ function KitchenOrdersPage() {
         <div>
           <p className="eyebrow">KITCHEN / LIVE SERVICE</p>
           <h1>Kitchen orders</h1>
-          <p className="subtitle">Tables first. Tickets in order. Every dish clearly tracked from new to ready.</p>
+          <p className="subtitle">Dine-in tables and takeaway orders, with every dish tracked from new to ready.</p>
         </div>
         <div className="workspace-session-actions">
           <button type="button" className="secondary-button" disabled={refreshing || !authorized} onClick={() => void refresh(true)}>
@@ -229,7 +240,7 @@ function KitchenOrdersPage() {
 
       {authorized && (
         <div className="chef-dashboard-overview" aria-live="polite">
-          <div className="chef-stat"><span>Active tables</span><strong>{activeTables}</strong><small>With dishes being prepared</small></div>
+          <div className="chef-stat"><span>Active orders</span><strong>{activeQueues}</strong><small>Tables and takeaways being prepared</small></div>
           <div className="chef-stat chef-stat-new"><span>To start</span><strong>{totalNew}</strong><small>New portions</small></div>
           <div className="chef-stat chef-stat-preparing"><span>Preparing</span><strong>{totalPreparing}</strong><small>In the kitchen</small></div>
           <div className="chef-stat chef-stat-ready"><span>Ready</span><strong>{totalReady}</strong><small>Completed portions</small></div>
@@ -265,7 +276,7 @@ function KitchenOrdersPage() {
       {authorized && (
         <div className="chef-map-toolbar">
           <span className="chef-live-indicator"><span aria-hidden="true" /> Live updates every 5s{lastUpdatedAt ? ` · Last sync ${timeLabel(new Date(lastUpdatedAt).toISOString())}` : ""}</span>
-          <span className="chef-table-source">Table numbers synced from restaurant settings</span>
+          <span className="chef-table-source">Table numbers synced from settings; takeaways use no table</span>
         </div>
       )}
 
@@ -308,13 +319,15 @@ function KitchenOrdersPage() {
             const configuredNumber = table.tableNumber;
             const count = table.submissions.reduce((sum, ticket) => sum + ticket.items.reduce((total, item) => total + item.quantity, 0), 0);
             return (
-              <article className="chef-table-panel" key={table.tableId}>
+              <article className="chef-table-panel" key={table.key}>
                 <header className="chef-table-panel-header">
                   <div className="chef-table-identity">
                     <span className="chef-table-glyph" aria-hidden="true">▦</span>
                     <div>
-                      <span className="chef-overline">DINING TABLE</span>
-                      {configuredNumber !== null
+                      <span className="chef-overline">{table.orderType === "Takeaway" ? "TAKEAWAY ORDER" : "DINING TABLE"}</span>
+                      {table.orderType === "Takeaway"
+                        ? <h2>Takeaway order #{table.orderId}</h2>
+                        : configuredNumber !== null
                         ? <h2>Table {configuredNumber}</h2>
                         : <><h2 className="chef-table-unmapped">Number unavailable</h2><small>Reference ID {table.tableId} · not the table number</small></>}
                     </div>
@@ -331,7 +344,7 @@ function KitchenOrdersPage() {
                       <header className="chef-ticket-header">
                         <div className="chef-ticket-id"><strong>Ticket #{ticket.id}</strong><span>Order #{ticket.orderId}</span></div>
                         <div className="chef-ticket-details">
-                          {ticket.seatNumber !== null && <span className="chef-seat-badge">Seat {ticket.seatNumber}</span>}
+                          {ticket.seatNumber != null && <span className="chef-seat-badge">Seat {ticket.seatNumber}</span>}
                           <time dateTime={ticket.sentAtUtc} title={new Date(ticket.sentAtUtc).toLocaleString()}>
                             {timeLabel(ticket.sentAtUtc)} · {elapsedLabel(ticket.sentAtUtc, clock)}
                           </time>
