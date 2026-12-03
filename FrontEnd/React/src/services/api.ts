@@ -213,7 +213,7 @@ export interface OrderDetailsResponse {
     diningTableId: number | null;
     orderType: "DineIn" | "Takeaway";
     createdByStaffMembershipId: number;
-    status: "Open" | "Sent" | "Closed" | "Legacy";
+    status: "Open" | "Sent" | "Closed" | "Cancelled" | "Legacy";
     createdAtUtc: string;
     sentAtUtc: string | null;
     paidAtUtc?: string | null;
@@ -233,12 +233,13 @@ export interface OpenOrderResponse {
 export interface KitchenSubmissionResponse {
     id: number;
     orderId: number;
-    diningTableId: number;
+    diningTableId: number | null;
+    orderType: "DineIn" | "Takeaway";
     // Public table number configured by Admin; differs from diningTableId.
     tableNumber?: number | null;
     sentAtUtc: string;
     items: OrderItemDetailsResponse[];
-    seatNumber: number | null;
+    seatNumber?: number | null;
 }
 
 export interface WaiterNotificationResponse {
@@ -250,8 +251,9 @@ export interface WaiterNotificationResponse {
     readAtUtc: string | null;
     dishName: string;
     quantity: number;
-    tableNumber: number;
-    diningTableId: number;
+    tableNumber: number | null;
+    diningTableId: number | null;
+    orderType?: "DineIn" | "Takeaway";
     preparationStatus: "New" | "Preparing" | "Ready";
     serviceStatus: "Unserved" | "Served";
 }
@@ -262,7 +264,8 @@ export interface MarkServedResponse {
     orderId: number;
     dishId: number;
     dishName: string;
-    tableNumber: number;
+    tableNumber: number | null;
+    orderType?: "DineIn" | "Takeaway";
     serviceStatus: "Served";
     servedAtUtc: string;
 }
@@ -286,16 +289,54 @@ export interface WaiterOrderHistoryEntry {
     id: number;
     diningTableId: number | null;
     createdAtUtc: string;
-    status: "Open" | "Sent" | "Closed" | "Legacy";
+    status: "Open" | "Sent" | "Closed" | "Cancelled" | "Legacy";
     orderType: "DineIn" | "Takeaway";
     // Older orders can have no seat; the API omits null seat numbers.
     seatNumber?: number | null;
 }
 
-export function getWaiterOrderHistory(): Promise<WaiterOrderHistoryEntry[]> {
-    return apiRequest<WaiterOrderHistoryEntry[]>("/waiter/orders", {
-        cache: "no-store",
-    });
+function parseWaiterOrderStatus(status: string): WaiterOrderHistoryEntry["status"] {
+    switch (status) {
+        case "Open":
+        case "Sent":
+        case "Closed":
+        case "Cancelled":
+        case "Legacy":
+            return status;
+        default:
+            throw new Error(`The order history API returned an unsupported status: ${status}.`);
+    }
+}
+
+export async function getWaiterOrderHistory(): Promise<WaiterOrderHistoryEntry[]> {
+    const [assignedOrders, firstPage] = await Promise.all([
+        apiRequest<WaiterOrderHistoryEntry[]>("/waiter/orders", {
+            cache: "no-store",
+        }),
+        getOrderHistoryPage({ page: 1, pageSize: 100 }),
+    ]);
+    const historyPages = [firstPage];
+    for (let page = 2; page <= firstPage.totalPages; page += 1) {
+        historyPages.push(await getOrderHistoryPage({ page, pageSize: 100 }));
+    }
+
+    const takeawayOrders = historyPages.flatMap((page) => page.items)
+        .filter((entry) => entry.diningTableId === null)
+        .map((entry): WaiterOrderHistoryEntry => ({
+            id: entry.id,
+            diningTableId: null,
+            createdAtUtc: entry.createdAtUtc,
+            status: parseWaiterOrderStatus(entry.status),
+            orderType: "Takeaway",
+            seatNumber: entry.seatNumber ?? null,
+        }));
+    const uniqueOrders = new Map<number, WaiterOrderHistoryEntry>();
+    for (const entry of [...assignedOrders, ...takeawayOrders]) {
+        uniqueOrders.set(entry.id, entry);
+    }
+    return [...uniqueOrders.values()].sort(
+        (first, second) => Date.parse(second.createdAtUtc) - Date.parse(first.createdAtUtc),
+    );
 }
 
 export interface SendOrderResponse {
@@ -819,9 +860,9 @@ export function getApiHealth(): Promise<ApiHealth> {
 // access to all orders and waiter access only to their own/assigned orders.
 export interface OrderHistorySummaryEntry {
     id: number;
-    diningTableId: number;
-    tableNumber: number;
-    seatNumber: number | null;
+    diningTableId: number | null;
+    tableNumber: number | null;
+    seatNumber?: number | null;
     status: string;
     createdByStaffMembershipId: number;
     createdByStaffName?: string | null;
