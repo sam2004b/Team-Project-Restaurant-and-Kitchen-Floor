@@ -9,6 +9,12 @@ export interface LoginRestaurantOption {
     role: string;
 }
 
+export function openTakeawayOrder(): Promise<OpenOrderResponse> {
+    return apiRequest<OpenOrderResponse>("/waiter/takeaway/orders/open", {
+        method: "POST",
+    });
+}
+
 export class ApiError extends Error {
     constructor(
         message: string,
@@ -204,7 +210,8 @@ export interface OrderItemDetailsResponse {
 export interface OrderDetailsResponse {
     id: number;
     restaurantId: number;
-    diningTableId: number;
+    diningTableId: number | null;
+    orderType: "DineIn" | "Takeaway";
     createdByStaffMembershipId: number;
     status: "Open" | "Sent" | "Closed" | "Legacy";
     createdAtUtc: string;
@@ -218,7 +225,9 @@ export interface OpenOrderResponse {
     orderId: number;
     seatNumber: number | null;
     status: "Open" | "Sent";
-    reused: boolean;
+    reused?: boolean;
+    orderType?: "DineIn" | "Takeaway";
+    diningTableId?: number | null;
 }
 
 export interface KitchenSubmissionResponse {
@@ -275,9 +284,10 @@ export function markWaiterItemServed(orderItemId: number): Promise<MarkServedRes
 
 export interface WaiterOrderHistoryEntry {
     id: number;
-    diningTableId: number;
+    diningTableId: number | null;
     createdAtUtc: string;
     status: "Open" | "Sent" | "Closed" | "Legacy";
+    orderType: "DineIn" | "Takeaway";
     // Older orders can have no seat; the API omits null seat numbers.
     seatNumber?: number | null;
 }

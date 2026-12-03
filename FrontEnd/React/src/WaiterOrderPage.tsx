@@ -16,6 +16,7 @@ import {
   markWaiterItemServed,
   getWaiterTables,
   openOrCreateOrder,
+  openTakeawayOrder,
   recordWaiterPayment,
   removeOrderItem,
   setWaiterBillSplit,
@@ -461,7 +462,7 @@ function WaiterOrderPage() {
     }
   }, []);
 
-  const refreshOrderSubmissions = useCallback(async (orderId: number, expectedTableId: number) => {
+  const refreshOrderSubmissions = useCallback(async (orderId: number, expectedTableId: number | null) => {
     const requestVersion = ++timelineRequestVersion.current;
     setTimelineLoading(true);
     setTimelineError(null);
@@ -566,7 +567,7 @@ function WaiterOrderPage() {
 
   const refreshOrder = useCallback(async (
     orderId: number,
-    expectedTableId: number,
+    expectedTableId: number | null,
   ): Promise<OrderDetailsResponse> => {
     let updatedOrder: OrderDetailsResponse;
     try {
@@ -585,7 +586,8 @@ function WaiterOrderPage() {
       throw caughtError;
     }
 
-    if (updatedOrder.diningTableId !== expectedTableId) {
+    if (updatedOrder.diningTableId !== expectedTableId ||
+        (updatedOrder.orderType === "Takeaway" && updatedOrder.diningTableId !== null)) {
       setSelectedTableId(null);
       setOrder(null);
       setItemDrafts({});
@@ -679,7 +681,7 @@ function WaiterOrderPage() {
     return () => { active = false; };
   }, [authorized, currentOrderId, currentOrderTableId]);
 
-  const refreshBill = async (orderId: number, expectedTableId: number) => {
+  const refreshBill = async (orderId: number, expectedTableId: number | null) => {
     setBillLoading(true);
     setBillError(null);
     try {
@@ -921,7 +923,7 @@ function WaiterOrderPage() {
 
   const refreshSubmittedStatuses = useCallback(async (
     orderId: number,
-    expectedTableId: number,
+    expectedTableId: number | null,
   ) => {
     if (statusRefreshInFlight.current || operationLock.current) return;
     statusRefreshInFlight.current = true;
@@ -1180,9 +1182,31 @@ function WaiterOrderPage() {
     }
   };
 
+  const openTakeaway = async () => {
+    if (operationLock.current) return;
+    operationLock.current = true;
+    setSelectedTableId(null);
+    setOrder(null);
+    setItemDrafts({});
+    setOpening(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const opened = await openTakeawayOrder();
+      await refreshOrder(opened.orderId, null);
+      void refreshOrderHistory(false);
+      setNotice(`Takeaway order #${opened.orderId} opened.`);
+    } catch (caughtError) {
+      setError(getErrorMessage(caughtError, "Could not open a takeaway order."));
+    } finally {
+      operationLock.current = false;
+      setOpening(false);
+    }
+  };
+
   const openHistoryOrder = async (entry: WaiterOrderHistoryEntry) => {
     if (operationLock.current) return;
-    if (!tables.some((table) => table.id === entry.diningTableId)) {
+    if (entry.orderType !== "Takeaway" && !tables.some((table) => table.id === entry.diningTableId)) {
       setHistoryError("This order's table is no longer assigned to you. Refresh the history to update the list.");
       return;
     }
@@ -1648,7 +1672,7 @@ function WaiterOrderPage() {
             {waiterPage === "new" && (
             <section id="waiter-new-order" className="staff-card waiter-sidebar-target waiter-navigation-page">
               <div className="staff-card-heading">
-                <div><p className="eyebrow">ASSIGNED TABLES</p><h2>Choose a table</h2></div>
+                <div><p className="eyebrow">ORDER TYPE</p><h2>Choose dine-in or takeaway</h2></div>
                 <button
                   type="button"
                   className="secondary-button"
@@ -1657,6 +1681,25 @@ function WaiterOrderPage() {
                 >
                   {refreshingTables ? "Refreshing..." : "Refresh assignments"}
                 </button>
+              </div>
+              <div className="waiter-order-type-choice">
+                <button
+                  type="button"
+                  className="waiter-order-type-card takeaway"
+                  disabled={opening || refreshingTables || savingItem || sending || busyItemId !== null}
+                  onClick={() => void openTakeaway()}
+                >
+                  <span className="waiter-order-type-icon" aria-hidden="true">TA</span>
+                  <div>
+                    <strong>Create takeaway order</strong>
+                    <span>No table or seat required</span>
+                  </div>
+                  <span className="waiter-order-type-action">Start order</span>
+                </button>
+              </div>
+              <div className="waiter-dine-in-heading">
+                <p className="eyebrow">DINE-IN</p>
+                <h3>Choose an assigned table</h3>
               </div>
               {refreshingTables ? (
                 <p className="staff-help" role="status">Refreshing assigned tables...</p>
@@ -1750,7 +1793,11 @@ function WaiterOrderPage() {
                         onClick={() => void openHistoryOrder(entry)}
                       >
                         <strong>Order #{entry.id}</strong>
-                        <span>{table ? `Table ${table.tableNumber}` : "Assigned table"}{entry.seatNumber != null ? ` · Seat ${entry.seatNumber}` : ""}</span>
+                        <span>{entry.orderType === "Takeaway"
+                          ? "Takeaway · No table or seat"
+                          : table
+                            ? `Table ${table.tableNumber}${entry.seatNumber != null ? ` · Seat ${entry.seatNumber}` : ""}`
+                            : "Assigned table"}</span>
                         <time dateTime={entry.createdAtUtc}>{new Date(entry.createdAtUtc).toLocaleString()}</time>
                         <span className="waiter-order-history-action">{entry.status} · {order?.id === entry.id ? "Viewing" : "Open order"}</span>
                       </button>
@@ -1858,7 +1905,11 @@ function WaiterOrderPage() {
                         onClick={() => void openHistoryOrder(entry)}
                       >
                         <strong>Order #{entry.id}</strong>
-                        <span>{table ? `Table ${table.tableNumber}` : "Assigned table"}{entry.seatNumber != null ? ` · Seat ${entry.seatNumber}` : " · No seat assigned"}</span>
+                        <span>{entry.orderType === "Takeaway"
+                          ? "Takeaway · No table or seat"
+                          : table
+                            ? `Table ${table.tableNumber}${entry.seatNumber != null ? ` · Seat ${entry.seatNumber}` : " · No seat assigned"}`
+                            : "Assigned table"}</span>
                         <time dateTime={entry.createdAtUtc}>{new Date(entry.createdAtUtc).toLocaleString()}</time>
                         <span className="waiter-order-history-action">{entry.status} · {order?.id === entry.id ? "Viewing" : "View details"}</span>
                       </button>
@@ -1869,12 +1920,14 @@ function WaiterOrderPage() {
             </section>
             )}
 
-            {((waiterPage === "new" && order) || (waiterPage === "active" && orderIsActive) || (waiterPage === "history" && order && !orderIsActive)) && order && activeTable && !refreshingTables && (
+            {((waiterPage === "new" && order) || (waiterPage === "active" && orderIsActive) || (waiterPage === "history" && order && !orderIsActive)) && order && (order.orderType === "Takeaway" || activeTable) && !refreshingTables && (
               <section className="staff-card order-composer" aria-labelledby="order-heading">
                 <div className="staff-card-heading">
                   <div>
                     <p className="eyebrow">
-                      TABLE {activeTable.tableNumber}{order.seatNumber ? ` / SEAT ${order.seatNumber}` : ""} / ORDER #{order.id}
+                      {order.orderType === "Takeaway"
+                        ? `TAKEAWAY / ORDER #${order.id}`
+                        : `TABLE ${activeTable?.tableNumber}${order.seatNumber ? ` / SEAT ${order.seatNumber}` : ""} / ORDER #${order.id}`}
                     </p>
                     <h2 id="order-heading">{order.status === "Sent" ? "Sent to kitchen · Still active" : order.status === "Closed" ? "Order closed" : "Order draft"}</h2>
                   </div>
@@ -2252,13 +2305,17 @@ function WaiterOrderPage() {
             )}
             {waiterPage === "payments" && (
             <div id="waiter-billing" className="waiter-billing-navigation-target waiter-sidebar-target waiter-navigation-page">
-              {order && activeTable && !refreshingTables ? (
+              {order && (order.orderType === "Takeaway" || activeTable) && !refreshingTables ? (
                 <section className="staff-card waiter-billing-card" aria-labelledby="waiter-billing-heading">
                 <div className="staff-card-heading waiter-billing-heading">
                   <div>
                     <p className="eyebrow">CHECKOUT / PAYMENT</p>
                     <h2 id="waiter-billing-heading">Bill preview & payment</h2>
-                    <p className="staff-help">Order #{order.id} · Table {activeTable.tableNumber}{order.seatNumber ? ` · Seat ${order.seatNumber}` : ""}</p>
+                    <p className="staff-help">
+                      {order.orderType === "Takeaway"
+                        ? `Takeaway order #${order.id}`
+                        : `Order #${order.id} · Table ${activeTable?.tableNumber}${order.seatNumber ? ` · Seat ${order.seatNumber}` : ""}`}
+                    </p>
                   </div>
                   {bill && (
                     <button
