@@ -15,6 +15,7 @@ import ChefAvailabilityPage from "./ChefAvailabilityPage";
 import { formatPrice } from "./services/currency";
 import WaiterOrderPage from "./WaiterOrderPage";
 import KitchenOrdersPage from "./KitchenOrdersPage";
+import ReceptionReservationsPage from "./ReceptionReservationsPage";
 import { useAuth } from "./services/AuthContext";
 import "./waiter-sidebar-navigation.css";
 
@@ -96,6 +97,7 @@ function defaultWorkspace(role: string | undefined): string {
   if (role === "Waiter") return "/waiter/orders";
   if (role === "Administrator") return "/admin/order-history";
   if (role === "Chef") return "/chef/orders";
+  if (role === "Reception Manager") return "/reception/reservations";
 
   return "/admin/staff";
 }
@@ -385,6 +387,11 @@ function StaffWorkspaceLayout() {
         { label: "My tables", path: "/waiter/tables" },
         { label: "Create orders", path: "/waiter/orders" },
       ]
+      : role === "Reception Manager"
+        ? [
+          { label: "Reservations", path: "/reception/reservations" },
+          { label: "Menu management", path: "/admin/dishes" },
+        ]
       : [
         { label: "Menu management", path: "/admin/dishes" },
         ...(["Administrator", "PlatformAdmin"].includes(role) ? [
@@ -512,6 +519,7 @@ function App() {
         <Route path="/chef/orders" element={protect(["Chef"], <KitchenOrdersPage />)} />
         <Route path="/waiter/orders" element={protect(["Waiter"], <WaiterOrderPage />)} />
         <Route path="/waiter/tables" element={protect(["Waiter"], <WaiterTablesPage />)} />
+        <Route path="/reception/reservations" element={protect(["Reception Manager", "Administrator", "PlatformAdmin"], <ReceptionReservationsPage />)} />
       </Route>
       <Route path="/invitations/accept" element={<AcceptInvitationPage />} />
       <Route path="/register" element={<AcceptInvitationPage />} />

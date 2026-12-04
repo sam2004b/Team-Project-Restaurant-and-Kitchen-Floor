@@ -192,6 +192,61 @@ export function getWaiterTables(): Promise<WaiterTableResponse[]> {
     return apiGet<WaiterTableResponse[]>("/waiter/tables");
 }
 
+export interface ReservationResponse {
+    id: number;
+    diningTableId: number;
+    tableNumber: number;
+    startsAtUtc: string;
+    endsAtUtc: string;
+    partySize: number;
+    status: "Confirmed" | "Cancelled" | "Completed";
+}
+
+export interface AvailableTableResponse {
+    id: number;
+    tableNumber: number;
+    seatCount: number;
+}
+
+export interface ReservationRequest {
+    diningTableId: number;
+    startsAt: string;
+    endsAt: string;
+    partySize: number;
+}
+
+export function getReservations(): Promise<ReservationResponse[]> {
+    return apiGet<ReservationResponse[]>("/reservations");
+}
+
+export function getAvailableTables(
+    startsAt: string,
+    endsAt: string,
+    partySize: number,
+): Promise<AvailableTableResponse[]> {
+    const params = new URLSearchParams({
+        startsAt,
+        endsAt,
+        partySize: String(partySize),
+    });
+    return apiGet<AvailableTableResponse[]>(`/tables/available?${params.toString()}`);
+}
+
+export function createReservation(request: ReservationRequest): Promise<ReservationResponse> {
+    return apiSend<ReservationResponse>("/reservations", "POST", request);
+}
+
+export function updateReservation(
+    reservationId: number,
+    request: ReservationRequest,
+): Promise<ReservationResponse> {
+    return apiSend<ReservationResponse>(`/reservations/${reservationId}`, "PUT", request);
+}
+
+export function cancelReservation(reservationId: number): Promise<{ id: number; status: string }> {
+    return apiSend<{ id: number; status: string }>(`/reservations/${reservationId}/cancel`, "POST", {});
+}
+
 export interface OrderItemDetailsResponse {
     id: number;
     dishId: number;
