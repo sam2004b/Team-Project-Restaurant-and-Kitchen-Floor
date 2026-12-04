@@ -591,6 +591,9 @@ namespace Restaurant.Api.Migrations
 
                     b.HasIndex("RestaurantId", "RecordedByStaffMembershipId");
 
+                    b.HasIndex("RestaurantId", "RecordedAtUtc")
+                        .HasDatabaseName("IX_payment_records_restaurant_recorded");
+
                     b.HasIndex("RestaurantId", "BillId", "RecordedAtUtc", "Id")
                         .HasDatabaseName("IX_payment_records_bill_history");
 
@@ -668,6 +671,10 @@ namespace Restaurant.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.Property<string>("TimeZoneId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.HasIndex("NormalizedName")
                         .IsUnique();
 
@@ -739,6 +746,9 @@ namespace Restaurant.Api.Migrations
                         .HasDefaultValue("Legacy");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RestaurantId", "CreatedAtUtc")
+                        .HasDatabaseName("IX_orders_restaurant_created");
 
                     b.HasIndex("RestaurantId", "CreatedByStaffMembershipId");
 
