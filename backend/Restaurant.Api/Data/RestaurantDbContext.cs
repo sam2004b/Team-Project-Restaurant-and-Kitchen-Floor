@@ -145,6 +145,8 @@ namespace Restaurant.Api.Data
                     .IsRequired()
                     .HasMaxLength(300);
 
+                entity.Property(r => r.TimeZoneId).HasMaxLength(100);
+
                 entity.Property(r => r.NormalizedName)
                     .HasMaxLength(150)
                     .HasComputedColumnSql(
@@ -573,6 +575,9 @@ namespace Restaurant.Api.Data
                     o.CreatedAtUtc
                 });
 
+                entity.HasIndex(o => new { o.RestaurantId, o.CreatedAtUtc })
+                    .HasDatabaseName("IX_orders_restaurant_created");
+
                 // Chef feed: filter by restaurant and stream orders by send time.
                 // Unlike the active-table index, includes paid/closed orders.
                 entity.HasIndex(o => new
@@ -788,6 +793,8 @@ namespace Restaurant.Api.Data
                     .HasPrincipalKey(m => new { m.RestaurantId, m.Id })
                     .OnDelete(DeleteBehavior.Restrict);
 
+                entity.HasIndex(p => new { p.RestaurantId, p.RecordedAtUtc })
+                    .HasDatabaseName("IX_payment_records_restaurant_recorded");
                 entity.HasIndex(p => new { p.RestaurantId, p.BillId, p.RecordedAtUtc, p.Id })
                     .HasDatabaseName("IX_payment_records_bill_history");
                 entity.HasIndex(p => new { p.RestaurantId, p.ExternalReference })
