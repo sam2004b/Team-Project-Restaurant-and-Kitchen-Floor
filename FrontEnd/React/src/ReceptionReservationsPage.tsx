@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
     ApiError,
     cancelReservation,
@@ -13,6 +13,10 @@ import type {
     ReservationResponse,
 } from "./services/api";
 import "./reception-reservations.css";
+
+type ReservationTableOption = AvailableTableResponse & {
+    isCurrentReservation?: boolean;
+};
 
 function toLocalDateKey(value: Date): string {
     const year = value.getFullYear();
@@ -42,11 +46,12 @@ function formatDate(value: string): string {
 
 export default function ReceptionReservationsPage() {
     const [reservations, setReservations] = useState<ReservationResponse[]>([]);
-    const [availableTables, setAvailableTables] = useState<AvailableTableResponse[]>([]);
+    const [availableTables, setAvailableTables] = useState<ReservationTableOption[]>([]);
     const [selectedDate, setSelectedDate] = useState(() => toLocalDateKey(new Date()));
     const [selectedId, setSelectedId] = useState<number | null>(null);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [availabilityLoading, setAvailabilityLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [editing, setEditing] = useState(false);
     const [date, setDate] = useState(() => toLocalDateKey(new Date()));
@@ -54,6 +59,7 @@ export default function ReceptionReservationsPage() {
     const [duration, setDuration] = useState("60");
     const [partySize, setPartySize] = useState("4");
     const [tableId, setTableId] = useState("");
+    const availabilityRequestId = useRef(0);
 
     const loadReservations = async () => {
         setLoading(true);
@@ -95,44 +101,65 @@ export default function ReceptionReservationsPage() {
         nextTime = startTime,
         nextDuration = duration,
         nextPartySize = partySize,
+        currentReservation: ReservationResponse | null = selected,
     ) => {
+        const requestId = ++availabilityRequestId.current;
         const size = Number(nextPartySize);
         if (!nextDate || !nextTime || !Number.isFinite(size) || size <= 0) {
             setAvailableTables([]);
+            setTableId("");
+            setAvailabilityLoading(false);
             return;
         }
         const start = new Date(`${nextDate}T${nextTime}:00`);
         const end = new Date(start.getTime() + Number(nextDuration) * 60_000);
+        setAvailabilityLoading(true);
         try {
-            const tables = await getAvailableTables(start.toISOString(), end.toISOString(), size);
-            if (selected) {
+            const tables: ReservationTableOption[] = await getAvailableTables(
+                start.toISOString(),
+                end.toISOString(),
+                size,
+            );
+            if (requestId !== availabilityRequestId.current) return;
+            if (currentReservation && size <= currentReservation.partySize) {
                 const currentTable = {
-                    id: selected.diningTableId,
-                    tableNumber: selected.tableNumber,
-                    seatCount: size,
+                    id: currentReservation.diningTableId,
+                    tableNumber: currentReservation.tableNumber,
+                    seatCount: currentReservation.partySize,
+                    isCurrentReservation: true,
                 };
                 if (!tables.some((item) => item.id === currentTable.id)) {
                     tables.push(currentTable);
                 }
             }
             setAvailableTables(tables);
-            if (!selected && tables.length > 0 && (!tableId || !tables.some((item) => item.id === Number(tableId)))) {
-                setTableId(String(tables[0].id));
-            }
+            setTableId((currentTableId) => tables.some((item) => item.id === Number(currentTableId))
+                ? currentTableId
+                : tables.length > 0 ? String(tables[0].id) : "");
         } catch (caughtError) {
+            if (requestId !== availabilityRequestId.current) return;
             setAvailableTables([]);
+            setTableId("");
             setError(caughtError instanceof Error ? caughtError.message : "Could not check table availability.");
+        } finally {
+            if (requestId === availabilityRequestId.current) {
+                setAvailabilityLoading(false);
+            }
         }
     };
 
     useEffect(() => {
         void loadAvailable();
-        // Availability intentionally refreshes when the booking fields change.
+        return () => {
+            availabilityRequestId.current += 1;
+        };
     }, [date, startTime, duration, partySize, editing]);
 
     const beginCreate = () => {
         setEditing(true);
         setSelectedId(null);
+        setDate(selectedDate);
+        setTableId("");
         setError(null);
     };
 
@@ -151,6 +178,10 @@ export default function ReceptionReservationsPage() {
     const saveReservation = async () => {
         if (!tableId) {
             setError("Select an available table.");
+            return;
+        }
+        if (availabilityLoading || !availableTables.some((table) => table.id === Number(tableId))) {
+            setError("That table is no longer available. Choose a table from the refreshed availability list.");
             return;
         }
         setSaving(true);
@@ -176,6 +207,9 @@ export default function ReceptionReservationsPage() {
             const detail = caughtError instanceof ApiError
                 ? caughtError.message
                 : caughtError instanceof Error ? caughtError.message : "Could not save reservation.";
+            if (caughtError instanceof ApiError && caughtError.status === 409) {
+                await loadAvailable(date, startTime, duration, partySize);
+            }
             setError(detail);
         } finally {
             setSaving(false);
@@ -184,12 +218,33 @@ export default function ReceptionReservationsPage() {
 
     const cancelSelected = async () => {
         if (!selected) return;
+        const cancelledReservation = selected;
+        const cancelledStart = new Date(cancelledReservation.startsAtUtc);
+        const cancelledDuration = String(Math.max(
+            1,
+            Math.round((new Date(cancelledReservation.endsAtUtc).getTime() - cancelledStart.getTime()) / 60_000),
+        ));
+        const cancelledDate = toLocalDateKey(cancelledStart);
+        const cancelledTime = `${String(cancelledStart.getHours()).padStart(2, "0")}:${String(cancelledStart.getMinutes()).padStart(2, "0")}`;
+        const cancelledPartySize = String(cancelledReservation.partySize);
         setSaving(true);
         setError(null);
         try {
-            await cancelReservation(selected.id);
+            await cancelReservation(cancelledReservation.id);
             await loadReservations();
+            setSelectedDate(cancelledDate);
+            setDate(cancelledDate);
+            setStartTime(cancelledTime);
+            setDuration(cancelledDuration);
+            setPartySize(cancelledPartySize);
             setSelectedId(null);
+            await loadAvailable(
+                cancelledDate,
+                cancelledTime,
+                cancelledDuration,
+                cancelledPartySize,
+                null,
+            );
         } catch (caughtError) {
             setError(caughtError instanceof Error ? caughtError.message : "Could not cancel reservation.");
         } finally {
@@ -289,17 +344,23 @@ export default function ReceptionReservationsPage() {
                                 </label>
                                 <label>Party size<input type="number" min="1" value={partySize} onChange={(event) => setPartySize(event.target.value)} /></label>
                                 <label>Available table
-                                    <select value={tableId} onChange={(event) => setTableId(event.target.value)} disabled={availableTables.length === 0}>
-                                        {availableTables.length === 0
-                                            ? <option value="">No available tables</option>
+                                    <select value={tableId} onChange={(event) => setTableId(event.target.value)} disabled={availabilityLoading || availableTables.length === 0}>
+                                        {availabilityLoading
+                                            ? <option value="">Checking availability...</option>
+                                            : availableTables.length === 0
+                                                ? <option value="">No suitable tables available</option>
                                             : availableTables.map((table) => (
-                                                <option key={table.id} value={table.id}>Table {table.tableNumber} - {table.seatCount} seats</option>
+                                                <option key={table.id} value={table.id}>
+                                                    {table.isCurrentReservation
+                                                        ? `Table ${table.tableNumber} - current table, suitable for ${table.seatCount}+ guests`
+                                                        : `Table ${table.tableNumber} - ${table.seatCount} seats`}
+                                                </option>
                                             ))}
                                     </select>
                                 </label>
                                 <div className="reservation-form-actions">
                                     <button type="button" className="secondary-button" onClick={() => setEditing(false)}>Cancel</button>
-                                    <button type="button" className="primary-button" disabled={saving || availableTables.length === 0} onClick={() => void saveReservation()}>
+                                    <button type="button" className="primary-button" disabled={saving || availabilityLoading || availableTables.length === 0} onClick={() => void saveReservation()}>
                                         {saving ? "Saving..." : selected ? "Save changes" : "Book table"}
                                     </button>
                                 </div>
