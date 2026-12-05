@@ -32,15 +32,22 @@ public static class DailyReportingQuery
     public static IQueryable<DailyRevenue> DailyRevenueQuery(this RestaurantDbContext db,
         int restaurantId, DateTime startUtc, DateTime endUtc)
     {
+        return AggregateRevenue(PaymentEntries(db, restaurantId, startUtc, endUtc));
+    }
+
+    internal static IQueryable<PaymentRecord> PaymentEntries(RestaurantDbContext db,
+        int restaurantId, DateTime startUtc, DateTime endUtc)
+    {
         Validate(restaurantId, startUtc, endUtc);
-        // A payment is counted exactly once, in its own currency and recorded day.
         return db.PaymentRecords.AsNoTracking()
             .Where(p => p.RestaurantId == restaurantId && p.RecordedAtUtc >= startUtc && p.RecordedAtUtc < endUtc)
-            .Where(p => p.Kind == PaymentRecordKinds.Payment || p.Kind == PaymentRecordKinds.Refund)
-            .GroupBy(p => p.Bill.CurrencyCode)
+            .Where(p => p.Kind == PaymentRecordKinds.Payment || p.Kind == PaymentRecordKinds.Refund);
+    }
+
+    internal static IQueryable<DailyRevenue> AggregateRevenue(IQueryable<PaymentRecord> entries) =>
+        entries.GroupBy(p => p.Bill.CurrencyCode)
             .Select(g => new DailyRevenue(g.Key,
                 g.Sum(p => p.Kind == PaymentRecordKinds.Payment ? p.Amount : -p.Amount)));
-    }
 
     public static IQueryable<RestaurantOrder> DailyOrdersQuery(this RestaurantDbContext db,
         int restaurantId, DateTime startUtc, DateTime endUtc)
@@ -66,7 +73,7 @@ public static class DailyReportingQuery
             revenue.OrderBy(r => r.CurrencyCode, StringComparer.Ordinal).ToArray());
     }
 
-    private static void Validate(int restaurantId, DateTime startUtc, DateTime endUtc)
+    internal static void Validate(int restaurantId, DateTime startUtc, DateTime endUtc)
     {
         if (restaurantId <= 0) throw new ArgumentOutOfRangeException(nameof(restaurantId));
         if (startUtc.Kind != DateTimeKind.Utc || endUtc.Kind != DateTimeKind.Utc || endUtc < startUtc)
