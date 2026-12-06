@@ -11,7 +11,6 @@ public class RestaurantAccount
 
     public string Address { get; set; } = string.Empty;
 
-    // Configure the restaurant’s actual IANA time zone before reporting.
     public string? TimeZoneId { get; set; }
 
     public string NormalizedName { get; private set; }

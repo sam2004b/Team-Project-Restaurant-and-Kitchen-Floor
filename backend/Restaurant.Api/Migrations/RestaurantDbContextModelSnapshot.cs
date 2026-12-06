@@ -673,6 +673,7 @@ namespace Restaurant.Api.Migrations
 
                     b.Property<string>("TimeZoneId")
                         .HasMaxLength(100)
+                        .HasDefaultValue("Asia/Tomsk")
                         .HasColumnType("character varying(100)");
 
                     b.HasIndex("NormalizedName")
