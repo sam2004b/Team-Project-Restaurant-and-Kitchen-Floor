@@ -145,7 +145,7 @@ namespace Restaurant.Api.Data
                     .IsRequired()
                     .HasMaxLength(300);
 
-                entity.Property(r => r.TimeZoneId).HasMaxLength(100);
+                entity.Property(r => r.TimeZoneId).HasMaxLength(100).HasDefaultValue("Asia/Tomsk");
 
                 entity.Property(r => r.NormalizedName)
                     .HasMaxLength(150)
