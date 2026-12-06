@@ -1122,3 +1122,29 @@ export function recordWaiterPayment(
     });
 }
 
+export interface DailyRevenueResponse {
+    date: string;
+    timeZoneId: string;
+    revenueByCurrency: Array<{ currencyCode: string; amount: number }>;
+}
+
+export interface DailyOrderCountResponse {
+    date: string;
+    timeZoneId: string;
+    orderCount: number;
+}
+
+export function getDailyRevenue(date: string): Promise<DailyRevenueResponse> {
+    const query = new URLSearchParams({ date });
+    return apiRequest<DailyRevenueResponse>(`/reports/daily-revenue?${query.toString()}`, {
+        cache: "no-store",
+    });
+}
+
+export function getDailyOrderCount(date: string): Promise<DailyOrderCountResponse> {
+    const query = new URLSearchParams({ date });
+    return apiRequest<DailyOrderCountResponse>(`/reports/order-count?${query.toString()}`, {
+        cache: "no-store",
+    });
+}
+
