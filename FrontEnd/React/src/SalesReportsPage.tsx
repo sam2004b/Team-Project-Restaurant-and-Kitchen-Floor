@@ -66,6 +66,9 @@ export default function SalesReportsPage() {
     setError(null);
     try {
       const response = await getSalesPerformance(fromDate, throughDate);
+      if (response.fromDate !== fromDate || response.throughDate !== throughDate) {
+        throw new Error("The reporting API returned results for a different date range.");
+      }
       if (version === requestVersion.current) setReport(response);
     } catch (caught) {
       if (version === requestVersion.current) setError(errorMessage(caught));
@@ -74,6 +77,9 @@ export default function SalesReportsPage() {
     }
   }, [fromDate, hasRestaurant, throughDate]);
 
+  const visibleReport = report?.fromDate === fromDate && report.throughDate === throughDate
+    ? report
+    : null;
   useEffect(() => {
     void loadReport();
     return () => {
@@ -81,13 +87,17 @@ export default function SalesReportsPage() {
     };
   }, [loadReport]);
 
-  const dishesByCurrency = report
-    ? [...new Set(report.bestSellingDishes.map((dish) => dish.currencyCode))]
+  const dishesByCurrency = visibleReport
+    ? [...new Set(visibleReport.bestSellingDishes.map((dish) => dish.currencyCode))]
       .map((currencyCode) => ({
         currencyCode,
-        dishes: report.bestSellingDishes.filter((dish) => dish.currencyCode === currencyCode),
+        dishes: visibleReport.bestSellingDishes.filter((dish) => dish.currencyCode === currencyCode),
       }))
     : [];
+  const noActivity = visibleReport?.orderCount === 0 &&
+    visibleReport.revenueByCurrency.length === 0 &&
+    visibleReport.completedRevenueByCurrency.length === 0 &&
+    visibleReport.bestSellingDishes.length === 0;
 
   return (
     <main className="page admin-page staff-page daily-reports-page">
@@ -144,13 +154,19 @@ export default function SalesReportsPage() {
             </section>
           )}
 
-          {loading && !report && (
+          {loading && (
             <section className="daily-report-state" role="status" aria-busy="true">
               Loading sales report...
             </section>
           )}
 
-          {report && !loading && (
+          {!loading && !error && (!fromDate || !throughDate) && (
+            <section className="daily-report-state" role="status">
+              Select both dates to view the sales report.
+            </section>
+          )}
+
+          {visibleReport && (
             <>
               <section className="sales-report-navigation" aria-label="Report navigation">
                 <Link className="sales-report-nav-card" to="/admin/daily-reports">
@@ -170,23 +186,30 @@ export default function SalesReportsPage() {
                 </a>
               </section>
 
+              {noActivity && (
+                <section className="daily-report-empty" role="status">
+                  <strong>No sales activity recorded for this period.</strong>
+                  <p>There are no orders, payments, completed sales, or dish sales in the selected restaurant-local dates.</p>
+                </section>
+              )}
+
               <section className="daily-report-summary" aria-label="Sales report summary">
-                <div><span>Orders created</span><strong>{report.orderCount}</strong></div>
-                <div><span>Reporting currencies</span><strong>{report.revenueByCurrency.length}</strong></div>
-                <div><span>Restaurant period</span><strong>{report.fromDate} to {report.throughDate}</strong><small>{report.timeZoneId}</small></div>
+                <div><span>Orders created</span><strong>{visibleReport.orderCount}</strong></div>
+                <div><span>Reporting currencies</span><strong>{visibleReport.revenueByCurrency.length}</strong></div>
+                <div><span>Restaurant period</span><strong>{visibleReport.fromDate} to {visibleReport.throughDate}</strong><small>{visibleReport.timeZoneId}</small></div>
               </section>
 
               <section id="sales-reconciliation" className="daily-report-revenue">
                 <div className="daily-report-section-heading">
                   <div><p className="eyebrow">REVENUE</p><h2>Sales reconciliation</h2></div>
-                  <span>{report.fromDate} through {report.throughDate}</span>
+                  <span>{visibleReport.fromDate} through {visibleReport.throughDate}</span>
                 </div>
                 <div className="sales-revenue-grid">
                   <div>
                     <h3>Recorded cash revenue</h3>
-                    {report.revenueByCurrency.length === 0
+                    {visibleReport.revenueByCurrency.length === 0
                       ? <p className="daily-report-no-revenue">No revenue recorded for this period.</p>
-                      : <ul>{report.revenueByCurrency.map((item) => (
+                      : <ul>{visibleReport.revenueByCurrency.map((item) => (
                           <li key={item.currencyCode}>
                             <span>{item.currencyCode}</span>
                             <strong>{formatAmount(item.revenue, item.currencyCode)}</strong>
@@ -195,9 +218,9 @@ export default function SalesReportsPage() {
                   </div>
                   <div>
                     <h3>Completed sales revenue</h3>
-                    {report.completedRevenueByCurrency.length === 0
+                    {visibleReport.completedRevenueByCurrency.length === 0
                       ? <p className="daily-report-no-revenue">No completed sales recorded for this period.</p>
-                      : <ul>{report.completedRevenueByCurrency.map((item) => (
+                      : <ul>{visibleReport.completedRevenueByCurrency.map((item) => (
                           <li key={item.currencyCode}>
                             <span>{item.currencyCode}</span>
                             <strong>{formatAmount(item.revenue, item.currencyCode)}</strong>
@@ -210,7 +233,7 @@ export default function SalesReportsPage() {
               <section id="best-selling-dishes" className="daily-report-revenue sales-dishes-section">
                 <div className="daily-report-section-heading">
                   <div><p className="eyebrow">COMPLETED DISH SALES</p><h2>Best-selling dishes</h2></div>
-                  <span>{report.bestSellingDishes.length} ranked dish rows</span>
+                  <span>{visibleReport.bestSellingDishes.length} ranked dish rows</span>
                 </div>
                 {dishesByCurrency.length === 0 ? (
                   <p className="daily-report-no-revenue">No completed dish sales for this period.</p>

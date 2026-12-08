@@ -108,14 +108,17 @@ export default function DailyReportsPage() {
           <h1>Daily revenue &amp; orders</h1>
           <p className="subtitle">Review recorded payments and the number of orders created on a restaurant-local date.</p>
         </div>
-        <button
-          className="secondary-button"
-          type="button"
-          disabled={loading || !hasRestaurant || !date}
-          onClick={() => void loadReport()}
-        >
-          {loading ? "Refreshing..." : "Refresh report"}
-        </button>
+        <div className="daily-report-header-actions">
+          <Link className="secondary-button" to="/admin/reports">Sales reports</Link>
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={loading || !hasRestaurant || !date}
+            onClick={() => void loadReport()}
+          >
+            {loading ? "Refreshing..." : "Refresh report"}
+          </button>
+        </div>
       </header>
 
       {!hasRestaurant && (
