@@ -196,6 +196,140 @@
   line-height: 1.5;
 }
 
+.sales-report-date-filter {
+  grid-template-columns: auto minmax(170px, 220px) auto minmax(170px, 220px);
+}
+
+.sales-report-navigation {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.sales-report-nav-card {
+  display: flex;
+  min-height: 112px;
+  flex-direction: column;
+  gap: 5px;
+  padding: 16px 18px;
+  border: 1px solid #e1e9e4;
+  border-radius: 14px;
+  background: #fff;
+  color: #234431;
+  text-decoration: none;
+}
+
+.sales-report-nav-card:hover,
+.sales-report-nav-card.active {
+  border-color: #82a18f;
+  background: #f9fbfa;
+}
+
+.sales-report-nav-card span {
+  color: #65816f;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.sales-report-nav-card strong {
+  margin-top: 5px;
+  font-size: 16px;
+}
+
+.sales-report-nav-card small {
+  color: #708177;
+  font-size: 12px;
+}
+
+.sales-revenue-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  padding-top: 16px;
+}
+
+.sales-revenue-grid > div {
+  border: 1px solid #edf2ee;
+  border-radius: 10px;
+}
+
+.sales-revenue-grid h3,
+.sales-dish-currency h3 {
+  margin: 0;
+  padding: 14px 16px;
+  border-bottom: 1px solid #edf2ee;
+  color: #3e5347;
+  font-size: 14px;
+}
+
+.sales-revenue-grid ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sales-revenue-grid li {
+  display: flex;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid #edf2ee;
+}
+
+.sales-revenue-grid li:last-child {
+  border-bottom: 0;
+}
+
+.sales-dishes-section {
+  margin-top: 18px;
+}
+
+.sales-dish-currency {
+  margin-top: 16px;
+  border: 1px solid #edf2ee;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.sales-dishes-table-wrap {
+  overflow-x: auto;
+}
+
+.sales-dishes-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.sales-dishes-table th,
+.sales-dishes-table td {
+  padding: 13px 16px;
+  border-bottom: 1px solid #edf2ee;
+  text-align: left;
+}
+
+.sales-dishes-table th {
+  color: #708177;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sales-dishes-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.sales-rank {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  background: #edf4ef;
+  color: #315941;
+  font-weight: 800;
+}
+
 @media (max-width: 760px) {
   .daily-reports-page {
     padding: 20px 14px 40px;
@@ -214,5 +348,11 @@
   .daily-report-section-heading {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .sales-report-date-filter,
+  .sales-report-navigation,
+  .sales-revenue-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -1134,6 +1134,38 @@ export interface DailyOrderCountResponse {
     orderCount: number;
 }
 
+export interface RankedDishSalesResponse {
+    rank: number;
+    dishId: number;
+    dishName: string;
+    currencyCode: string;
+    unitsSold: number;
+    grossSales: number;
+}
+
+export interface SalesPerformanceResponse {
+    fromDate: string;
+    throughDate: string;
+    timeZoneId: string;
+    revenueByCurrency: Array<{ currencyCode: string; revenue: number }>;
+    completedRevenueByCurrency: Array<{ currencyCode: string; revenue: number }>;
+    orderCount: number;
+    bestSellingDishes: RankedDishSalesResponse[];
+}
+
+export interface BestSellingDishesResponse {
+    fromDate: string;
+    throughDate: string;
+    timeZoneId: string;
+    dishes: RankedDishSalesResponse[];
+}
+
+export interface AvailableReportResponse {
+    key: string;
+    name: string;
+    endpoint: string;
+}
+
 export function getDailyRevenue(date: string): Promise<DailyRevenueResponse> {
     const query = new URLSearchParams({ date });
     return apiRequest<DailyRevenueResponse>(`/reports/daily-revenue?${query.toString()}`, {
@@ -1144,6 +1176,24 @@ export function getDailyRevenue(date: string): Promise<DailyRevenueResponse> {
 export function getDailyOrderCount(date: string): Promise<DailyOrderCountResponse> {
     const query = new URLSearchParams({ date });
     return apiRequest<DailyOrderCountResponse>(`/reports/order-count?${query.toString()}`, {
+        cache: "no-store",
+    });
+}
+
+export function getAvailableReports(): Promise<AvailableReportResponse[]> {
+    return apiRequest<AvailableReportResponse[]>("/reports", { cache: "no-store" });
+}
+
+export function getSalesPerformance(fromDate: string, throughDate: string): Promise<SalesPerformanceResponse> {
+    const query = new URLSearchParams({ fromDate, throughDate });
+    return apiRequest<SalesPerformanceResponse>(`/reports/performance?${query.toString()}`, {
+        cache: "no-store",
+    });
+}
+
+export function getBestSellingDishes(fromDate: string, throughDate: string): Promise<BestSellingDishesResponse> {
+    const query = new URLSearchParams({ fromDate, throughDate });
+    return apiRequest<BestSellingDishesResponse>(`/reports/best-selling-dishes?${query.toString()}`, {
         cache: "no-store",
     });
 }
