@@ -10,6 +10,19 @@
   margin-bottom: 22px;
 }
 
+.daily-report-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.daily-report-header-actions .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .daily-report-date-filter {
   display: grid;
   grid-template-columns: auto minmax(190px, 250px) 1fr;
@@ -347,6 +360,11 @@
   .daily-report-error,
   .daily-report-section-heading {
     align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .daily-report-header-actions {
+    align-items: stretch;
     flex-direction: column;
   }
 
