@@ -142,7 +142,7 @@ public sealed class OrderHistoryEventTests
         Assert.Contains(entity.GetForeignKeys(), fk =>
             fk.PrincipalEntityType.ClrType == typeof(RestaurantOrder) &&
             fk.Properties.Select(p => p.Name).SequenceEqual(
-                new[] { "RestaurantId", "DiningTableId", "OrderId" }));
+                new[] { "RestaurantId", "OrderId" }));
         Assert.Contains(entity.GetForeignKeys(), fk =>
             fk.PrincipalEntityType.ClrType == typeof(StaffMembership) &&
             fk.Properties.Select(p => p.Name).SequenceEqual(

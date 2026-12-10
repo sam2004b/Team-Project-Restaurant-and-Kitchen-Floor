@@ -37,6 +37,8 @@ namespace Restaurant.Api.Data
         public DbSet<RestaurantSettings> RestaurantSettings =>
             Set<RestaurantSettings>();
 
+        public DbSet<Reservation> Reservations => Set<Reservation>();
+
         public DbSet<DiningTable> DiningTables =>
             Set<DiningTable>();
 
@@ -142,6 +144,8 @@ namespace Restaurant.Api.Data
                 entity.Property(r => r.Address)
                     .IsRequired()
                     .HasMaxLength(300);
+
+                entity.Property(r => r.TimeZoneId).HasMaxLength(100).HasDefaultValue("Asia/Tomsk");
 
                 entity.Property(r => r.NormalizedName)
                     .HasMaxLength(150)
@@ -402,6 +406,23 @@ namespace Restaurant.Api.Data
                 }).IsUnique();
             });
 
+            modelBuilder.Entity<Reservation>(entity =>
+            {
+                entity.ToTable("reservations", table =>
+                {
+                    table.HasCheckConstraint("CK_reservations_period", "\"EndsAtUtc\" > \"StartsAtUtc\"");
+                    table.HasCheckConstraint("CK_reservations_party_size", "\"PartySize\" > 0");
+                    table.HasCheckConstraint("CK_reservations_status", "\"Status\" IN ('Confirmed', 'Cancelled', 'Completed')");
+                });
+                entity.HasKey(r => r.Id);
+                entity.Property(r => r.Status).IsRequired().HasMaxLength(16);
+                entity.HasOne(r => r.DiningTable).WithMany()
+                    .HasForeignKey(r => new { r.RestaurantId, r.DiningTableId })
+                    .HasPrincipalKey(t => new { t.RestaurantId, t.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(r => new { r.RestaurantId, r.DiningTableId, r.StartsAtUtc });
+            });
+
             modelBuilder.Entity<TableStaffAssignment>(entity =>
             {
                 entity.ToTable("table_staff_assignments");
@@ -472,8 +493,12 @@ namespace Restaurant.Api.Data
                     .HasMaxLength(16)
                     .HasDefaultValue(RestaurantOrderStates.Legacy);
 
+                entity.Property(o => o.OrderType).IsRequired().HasMaxLength(16).HasDefaultValue(RestaurantOrderTypes.DineIn);
+
                 entity.ToTable("orders", table =>
                 {
+                    table.HasCheckConstraint("CK_orders_type_table",
+                        "(\"OrderType\" = 'DineIn' AND \"DiningTableId\" IS NOT NULL) OR (\"OrderType\" = 'Takeaway' AND \"DiningTableId\" IS NULL AND \"SeatNumber\" IS NULL)");
                     table.HasCheckConstraint("CK_orders_state",
                         "\"Status\" IN ('Legacy', 'Open', 'Sent', 'Closed', 'Cancelled')");
 
@@ -550,6 +575,9 @@ namespace Restaurant.Api.Data
                     o.CreatedAtUtc
                 });
 
+                entity.HasIndex(o => new { o.RestaurantId, o.CreatedAtUtc })
+                    .HasDatabaseName("IX_orders_restaurant_created");
+
                 // Chef feed: filter by restaurant and stream orders by send time.
                 // Unlike the active-table index, includes paid/closed orders.
                 entity.HasIndex(o => new
@@ -597,11 +625,11 @@ namespace Restaurant.Api.Data
                     .WithMany()
                     .HasForeignKey(a => new
                     {
-                        a.RestaurantId, a.DiningTableId, a.OrderId
+                        a.RestaurantId, a.OrderId
                     })
                     .HasPrincipalKey(o => new
                     {
-                        o.RestaurantId, o.DiningTableId, o.Id
+                        o.RestaurantId, o.Id
                     })
                     .OnDelete(DeleteBehavior.Restrict);
 
@@ -661,11 +689,11 @@ namespace Restaurant.Api.Data
                     .WithMany()
                     .HasForeignKey(e => new
                     {
-                        e.RestaurantId, e.DiningTableId, e.OrderId
+                        e.RestaurantId, e.OrderId
                     })
                     .HasPrincipalKey(o => new
                     {
-                        o.RestaurantId, o.DiningTableId, o.Id
+                        o.RestaurantId, o.Id
                     })
                     .OnDelete(DeleteBehavior.Restrict);
 
@@ -707,6 +735,7 @@ namespace Restaurant.Api.Data
                 });
 
                 entity.HasKey(b => b.Id);
+                entity.Property(b => b.SplitAllocationsJson).HasColumnType("jsonb");
                 entity.Property(b => b.CurrencyCode).IsRequired().HasMaxLength(3);
                 entity.Property(b => b.SubtotalAmount).HasPrecision(12, 2);
                 entity.Property(b => b.TaxAmount).HasPrecision(12, 2).HasDefaultValue(0m);
@@ -717,8 +746,8 @@ namespace Restaurant.Api.Data
                 // Tenant AND table must match the parent order.
                 entity.HasOne(b => b.Order)
                     .WithMany()
-                    .HasForeignKey(b => new { b.RestaurantId, b.DiningTableId, b.OrderId })
-                    .HasPrincipalKey(o => new { o.RestaurantId, o.DiningTableId, o.Id })
+                    .HasForeignKey(b => new { b.RestaurantId, b.OrderId })
+                    .HasPrincipalKey(o => new { o.RestaurantId, o.Id })
                     .OnDelete(DeleteBehavior.Restrict);
 
                 entity.HasIndex(b => new { b.RestaurantId, b.OrderId })
@@ -764,6 +793,8 @@ namespace Restaurant.Api.Data
                     .HasPrincipalKey(m => new { m.RestaurantId, m.Id })
                     .OnDelete(DeleteBehavior.Restrict);
 
+                entity.HasIndex(p => new { p.RestaurantId, p.RecordedAtUtc })
+                    .HasDatabaseName("IX_payment_records_restaurant_recorded");
                 entity.HasIndex(p => new { p.RestaurantId, p.BillId, p.RecordedAtUtc, p.Id })
                     .HasDatabaseName("IX_payment_records_bill_history");
                 entity.HasIndex(p => new { p.RestaurantId, p.ExternalReference })
@@ -917,11 +948,11 @@ namespace Restaurant.Api.Data
                     .WithMany()
                     .HasForeignKey(n => new
                     {
-                        n.RestaurantId, n.DiningTableId, n.OrderId
+                        n.RestaurantId, n.OrderId
                     })
                     .HasPrincipalKey(o => new
                     {
-                        o.RestaurantId, o.DiningTableId, o.Id
+                        o.RestaurantId, o.Id
                     })
                     .OnDelete(DeleteBehavior.Restrict);
 

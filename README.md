@@ -106,7 +106,6 @@ docker compose up --build -d
 ```
 
 This command builds and starts three services:
-
 - **db:** PostgreSQL database.
 - **api:** ASP.NET Core backend.
 - **frontend:** React application served through Nginx.

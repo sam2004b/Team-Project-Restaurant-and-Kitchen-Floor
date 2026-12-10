@@ -134,7 +134,7 @@ public sealed class BillAndPaymentRecordTests
         Assert.Contains(bill.GetForeignKeys(), fk =>
             fk.PrincipalEntityType.ClrType == typeof(RestaurantOrder) &&
             fk.Properties.Select(x => x.Name).SequenceEqual(
-                new[] { "RestaurantId", "DiningTableId", "OrderId" }));
+                new[] { "RestaurantId", "OrderId" }));
         Assert.Contains(bill.GetIndexes(), i => i.IsUnique &&
             i.GetDatabaseName() == "UX_bills_restaurant_order");
         Assert.Contains(bill.GetCheckConstraints(), c =>

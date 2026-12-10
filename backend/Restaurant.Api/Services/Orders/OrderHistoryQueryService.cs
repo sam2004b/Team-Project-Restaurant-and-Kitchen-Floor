@@ -101,7 +101,7 @@ public sealed class OrderHistoryQueryService
             {
                 o.Id,
                 o.DiningTableId,
-                tableNumber = o.DiningTable.TableNumber,
+                tableNumber = o.DiningTable == null ? (int?)null : o.DiningTable.TableNumber,
                 o.SeatNumber,
                 o.Status,
                 o.CreatedByStaffMembershipId,
@@ -200,7 +200,7 @@ public sealed class OrderHistoryQueryService
                 o.Id,
                 o.RestaurantId,
                 o.DiningTableId,
-                tableNumber = o.DiningTable.TableNumber,
+                tableNumber = o.DiningTable == null ? (int?)null : o.DiningTable.TableNumber,
                 o.SeatNumber,
                 o.Status,
                 o.CreatedByStaffMembershipId,
@@ -237,6 +237,34 @@ public sealed class OrderHistoryQueryService
                 i.ServedAtUtc
             })
             .ToListAsync(ct);
+
+        // Calculate after materialization; this is not a SQL-translatable method.
+        var measuredOrderItems = orderItems.Select(i =>
+        {
+            var measurement = DishPreparationTimeCalculator.Calculate(
+                i.PreparationStatus, i.PreparationStartedAtUtc, i.ReadyAtUtc);
+
+            return new
+            {
+                i.Id,
+                i.DishId,
+                i.dishName,
+                i.Quantity,
+                i.UnitPriceSnapshot,
+                i.lineTotal,
+                i.SpecialRequest,
+                i.KitchenSubmissionId,
+                i.PreparationStatus,
+                i.PreparationStartedAtUtc,
+                i.ReadyAtUtc,
+                i.ServiceStatus,
+                i.ServedAtUtc,
+                preparationDurationSeconds = measurement.DurationSeconds,
+                preparationMeasurementStatus = measurement.Status,
+                hasInconsistentTimestamps = measurement.HasInconsistentTimestamps,
+                preparationValidationError = measurement.ValidationError
+            };
+        }).ToList();
 
         var historyEvents = await _db.OrderHistoryEvents
             .AsNoTracking()
@@ -370,7 +398,7 @@ public sealed class OrderHistoryQueryService
             order.CreatedAtUtc,
             order.SentAtUtc,
             order.PaidAtUtc,
-            items = orderItems,
+            items = measuredOrderItems,
             bill = bill is null ? null : new
             {
                 bill.Id,

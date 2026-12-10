@@ -88,6 +88,31 @@ public sealed class OrderDraftPersistenceServiceTests
     }
 
     [Fact]
+    public async Task TakeawayOrderCanBeCreatedWithoutTableAndIsVisibleOnlyToCreator()
+    {
+        var f = await CreateFixtureAsync();
+        int takeawayOrderId;
+        await using (var db = new RestaurantDbContext(f.Options))
+        {
+            var service = new OrderDraftPersistenceService(db);
+            var result = await service.CreateTakeawayAsync(f.RestaurantId, f.WaiterId);
+            Assert.Equal(OrderWriteStatus.Created, result.Status);
+            takeawayOrderId = result.OrderId!.Value;
+
+            var saved = await db.Orders.SingleAsync(o => o.Id == takeawayOrderId);
+            Assert.Equal(RestaurantOrderTypes.Takeaway, saved.OrderType);
+            Assert.Null(saved.DiningTableId);
+            Assert.Null(saved.SeatNumber);
+
+            var queries = new OrderDetailsQueryService(db);
+            Assert.NotNull(await queries.GetForWaiterAsync(
+                f.RestaurantId, f.WaiterId, takeawayOrderId));
+            Assert.Null(await queries.GetForWaiterAsync(
+                f.RestaurantId, f.OtherWaiterId, takeawayOrderId));
+        }
+    }
+
+    [Fact]
     public async Task DifferentSeatsCanHaveSeparateActiveOrdersOnSameTable()
     {
         var f = await CreateFixtureAsync();

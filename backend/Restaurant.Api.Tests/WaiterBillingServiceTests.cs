@@ -106,6 +106,80 @@ public sealed class WaiterBillingServiceTests
     }
 
     [Fact]
+    public async Task SplitPaymentsLockAllocationAndCloseOnlyAfterAllSharesPaid()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new RestaurantDbContext(f.Options);
+        var service = new WaiterBillingService(db);
+        var bill = (await service.CreateBillAsync(f.RestaurantId, f.WaiterId, f.OrderId, "USD")).Bill!;
+        var requests = Enumerable.Range(1, 3).Select(id => new BillShareRequest(id,
+            new[] { new ShareAllocation(f.ItemId, 1) })).ToArray();
+        var split = await service.SetSplitAsync(f.RestaurantId, f.WaiterId, bill.Id, requests);
+        Assert.Equal(BillingOperationStatus.Success, split.Status);
+        var shares = split.Bill!.Shares!;
+        Assert.Equal(20m, shares.Sum(s => s.Amount));
+        Assert.Equal(6.67m, shares[0].Amount);
+        var bypass = await service.RecordPaymentAsync(f.RestaurantId, f.WaiterId, bill.Id,
+            1m, "Cash", "bypass");
+        Assert.Equal(BillingOperationStatus.InvalidRequest, bypass.Status);
+        var first = await service.RecordPaymentAsync(f.RestaurantId, f.WaiterId, bill.Id,
+            shares[0].Amount, "Cash", "split-1", shareId: 1);
+        Assert.Equal(BillingOperationStatus.Success, first.Status);
+        Assert.True(first.Bill!.Shares![0].IsPaid);
+        Assert.Equal("PartiallyPaid", first.Bill.PaymentStatus);
+        var retry = await service.RecordPaymentAsync(f.RestaurantId, f.WaiterId, bill.Id,
+            shares[0].Amount, "Cash", "split-1", shareId: 1);
+        Assert.Equal(BillingOperationStatus.AlreadyExists, retry.Status);
+        var edit = await service.SetSplitAsync(f.RestaurantId, f.WaiterId, bill.Id, requests);
+        Assert.Equal(BillingOperationStatus.OrderNotPayable, edit.Status);
+        var duplicate = await service.RecordPaymentAsync(f.RestaurantId, f.WaiterId, bill.Id,
+            shares[0].Amount, "Cash", "split-duplicate", shareId: 1);
+        Assert.Equal(BillingOperationStatus.AlreadyPaid, duplicate.Status);
+        foreach (var share in shares.Skip(1))
+        {
+            var paid = await service.RecordPaymentAsync(f.RestaurantId, f.WaiterId, bill.Id,
+                share.Amount, "Cash", $"split-{share.ShareId}", shareId: share.ShareId);
+            Assert.Equal(BillingOperationStatus.Success, paid.Status);
+        }
+        var final = await service.GetBillAsync(f.RestaurantId, f.WaiterId, f.OrderId);
+        Assert.Equal("Paid", final.Bill!.PaymentStatus);
+        Assert.All(final.Bill.Shares!, s => Assert.True(s.IsPaid));
+        Assert.Equal(RestaurantOrderStates.Closed, (await db.Orders.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public void Split100ThreeWaysPreservesEveryCent()
+    {
+        var lines = new[] { new BillLineDto(1, "Shared", 1, 100m, 100m, null) };
+        var requests = Enumerable.Range(1, 3).Select(id => new BillShareRequest(id,
+            new[] { new ShareAllocation(1, 1) })).ToArray();
+        var shares = BillSplitCalculator.Calculate(100m, lines, requests);
+        Assert.Equal(new[] { 33.34m, 33.33m, 33.33m }, shares.Select(s => s.Amount).ToArray());
+        Assert.Equal(100m, shares.Sum(s => s.Amount));
+    }
+
+    [Fact]
+    public void SplitByDishAndSharedPortionUsesSnapshotPrices()
+    {
+        var lines = new[] { new BillLineDto(1, "Main", 1, 60m, 60m, null),
+            new BillLineDto(2, "Shared", 1, 40m, 40m, null) };
+        var requests = new[] { new BillShareRequest(1, new[] { new ShareAllocation(1, 1), new ShareAllocation(2, 1) }),
+            new BillShareRequest(2, new[] { new ShareAllocation(2, 3) }) };
+        var shares = BillSplitCalculator.Calculate(100m, lines, requests);
+        Assert.Equal(70m, shares[0].Amount);
+        Assert.Equal(30m, shares[1].Amount);
+    }
+
+    [Fact]
+    public void SplitRejectsMissingOrForeignItems()
+    {
+        var lines = new[] { new BillLineDto(1, "Main", 1, 100m, 100m, null) };
+        var requests = new[] { new BillShareRequest(1, new[] { new ShareAllocation(1, 1) }),
+            new BillShareRequest(2, new[] { new ShareAllocation(2, 1) }) };
+        Assert.Throws<ArgumentException>(() => BillSplitCalculator.Calculate(100m, lines, requests));
+    }
+
+    [Fact]
     public async Task CreateBillUsesAgreedOrderPriceAndIsIdempotent()
     {
         var f = await CreateFixtureAsync();

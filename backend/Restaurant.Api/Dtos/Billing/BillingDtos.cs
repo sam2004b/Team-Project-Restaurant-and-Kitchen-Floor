@@ -13,6 +13,8 @@ public sealed class RecordPaymentRequest
     [Range(typeof(decimal), "0.01", "9999999999.99")]
     public decimal Amount { get; set; }
 
+    public int? ShareId { get; set; }
+
     [Required, RegularExpression("^(Cash|Card|Other)$")]
     public string Method { get; set; } = "Cash";
 
@@ -34,12 +36,13 @@ public sealed record PaymentDto(
     decimal Amount,
     string Method,
     string? ExternalReference,
-    DateTime RecordedAtUtc);
+    DateTime RecordedAtUtc,
+    int? ShareId = null);
 
 public sealed record BillDetailsDto(
     int Id,
     int OrderId,
-    int DiningTableId,
+    int? DiningTableId,
     string CurrencyCode,
     decimal SubtotalAmount,
     decimal TaxAmount,
@@ -50,7 +53,14 @@ public sealed record BillDetailsDto(
     string PaymentStatus,
     DateTime CreatedAtUtc,
     IReadOnlyList<BillLineDto> Items,
-    IReadOnlyList<PaymentDto> Payments);
+    IReadOnlyList<PaymentDto> Payments,
+    IReadOnlyList<BillShareDto>? Shares = null);
+
+public sealed record ShareAllocation(int OrderItemId, int Portions);
+public sealed record BillShareRequest(int ShareId, IReadOnlyList<ShareAllocation> Allocations);
+public sealed record SetBillSplitRequest(IReadOnlyList<BillShareRequest> Shares);
+public sealed record BillShareDto(int ShareId, decimal Amount,
+    IReadOnlyList<ShareAllocation> Allocations, bool IsPaid);
 
 public enum BillingOperationStatus
 {

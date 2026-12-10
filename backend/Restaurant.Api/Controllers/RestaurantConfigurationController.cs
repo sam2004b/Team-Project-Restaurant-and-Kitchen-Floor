@@ -82,6 +82,64 @@ public sealed class RestaurantConfigurationController : ControllerBase
         return Ok(new { restaurant.Id, restaurant.Name, restaurant.Address });
     }
 
+    // ---------------- REPORTING TIME ZONE ----------------
+
+    [HttpGet("timezone")]
+    public async Task<IActionResult> GetTimeZone(int restaurantId, CancellationToken ct)
+    {
+        if (!await _access.IsActiveAdminAsync(User, restaurantId, ct))
+            return Forbid();
+
+        var restaurant = await _db.Restaurants.AsNoTracking()
+            .Where(r => r.Id == restaurantId)
+            .Select(r => new { r.Id, r.TimeZoneId })
+            .SingleOrDefaultAsync(ct);
+
+        return restaurant is null ? NotFound() : Ok(restaurant);
+    }
+
+    [HttpPut("timezone")]
+    public async Task<IActionResult> UpdateTimeZone(
+        int restaurantId, [FromBody] UpdateRestaurantTimeZoneRequest request,
+        CancellationToken ct)
+    {
+        var timeZoneId = request.TimeZoneId?.Trim();
+        if (string.IsNullOrWhiteSpace(timeZoneId) || timeZoneId.Length > 100)
+            return BadRequest(new { error = "A valid IANA time zone ID is required." });
+
+        try
+        {
+            _ = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return BadRequest(new { error = "The supplied time zone ID is not recognized." });
+        }
+        catch (InvalidTimeZoneException)
+        {
+            return BadRequest(new { error = "The supplied time zone configuration is invalid." });
+        }
+
+        if (!await _access.IsActiveAdminAsync(User, restaurantId, ct))
+            return Forbid();
+
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        if (!await _access.LockRestaurantAsync(restaurantId, ct))
+            return NotFound();
+        if (!await _access.IsActiveAdminAsync(User, restaurantId, ct))
+            return Forbid();
+
+        var restaurant = await _db.Restaurants.SingleOrDefaultAsync(r => r.Id == restaurantId, ct);
+        if (restaurant is null)
+            return NotFound();
+
+        restaurant.TimeZoneId = timeZoneId;
+        await _db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return Ok(new { restaurant.Id, restaurant.TimeZoneId });
+    }
+
     // ---------------- RESTAURANT SETTINGS ----------------
 
     [HttpGet("settings")]
@@ -414,3 +472,5 @@ public sealed class RestaurantConfigurationController : ControllerBase
         pg.SqlState == PostgresErrorCodes.UniqueViolation &&
         pg.ConstraintName == constraintName;
 }
+
+public sealed record UpdateRestaurantTimeZoneRequest(string? TimeZoneId);

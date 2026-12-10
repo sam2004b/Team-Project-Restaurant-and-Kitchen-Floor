@@ -12,7 +12,7 @@ public sealed class WaiterNotification
     // Composite foreign keys enforce that order, table, item, and waiter
     // belong to the same restaurant/order. Never trust client-supplied IDs.
     public int RestaurantId { get; set; }
-    public int DiningTableId { get; set; }
+    public int? DiningTableId { get; set; }
     public int OrderId { get; set; }
     public int OrderItemId { get; set; }
     public int WaiterStaffMembershipId { get; set; }

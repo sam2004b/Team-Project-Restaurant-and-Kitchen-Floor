@@ -62,6 +62,22 @@
 .admin-history-snapshots summary { cursor:pointer; color:#26704a; font-weight:700; }
 .admin-history-snapshots > div { margin:10px 0; }
 .admin-history-snapshots pre { max-width:100%; overflow:auto; padding:12px; border-radius:7px; background:#f3f6f3; color:#2f4638; font-size:11px; line-height:1.5; }
+.admin-preparation-table-wrap { overflow-x:auto; border:1px solid #e6ece7; border-radius:12px; }
+.admin-preparation-table { width:100%; border-collapse:collapse; min-width:720px; background:#fff; }
+.admin-preparation-table th,.admin-preparation-table td { padding:12px 14px; border-bottom:1px solid #eef2ee; text-align:left; vertical-align:top; }
+.admin-preparation-table th { background:#f5f8f5; color:#627469; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+.admin-preparation-table td { color:#4e6256; font-size:12px; }
+.admin-preparation-table td strong { display:block; color:#274d36; font-size:13px; }
+.admin-preparation-table td small { display:block; margin-top:4px; color:#718074; }
+.admin-preparation-status { display:inline-flex; align-items:center; border-radius:999px; padding:5px 9px; background:#edf1ee; color:#5e7065; font-size:11px; font-weight:800; white-space:nowrap; }
+.admin-preparation-status.status-completed { background:#dff1e7; color:#1d7047; }
+.admin-preparation-status.status-inprogress { background:#e6effa; color:#315f91; }
+.admin-preparation-status.status-invalid { background:#fcebea; color:#a84840; }
+.admin-preparation-table td .admin-preparation-error { max-width:190px; color:#a84840; line-height:1.4; }
+.admin-preparation-controls { display:flex; flex-wrap:wrap; gap:12px; margin:0 0 12px; }
+.admin-preparation-controls label { display:grid; gap:6px; color:#3e5347; font-size:12px; font-weight:700; }
+.admin-preparation-controls select { min-width:170px; min-height:38px; padding:7px 10px; border:1px solid #cddcd3; border-radius:8px; background:#fff; color:#234431; }
+.admin-preparation-empty { padding:18px 14px !important; color:#718074 !important; text-align:center !important; }
 @media (max-width:1100px) { .admin-history-layout {grid-template-columns: minmax(260px,.95fr) minmax(0,1.25fr);} .admin-history-filters {grid-template-columns:repeat(2,minmax(0,1fr));} }
 @media (max-width:760px) { .admin-order-history-page {padding:20px 14px 40px;} .admin-history-overview {grid-template-columns:1fr;} .admin-history-layout {grid-template-columns:1fr;} .admin-history-filters {grid-template-columns:1fr;} .admin-history-details {padding:16px;} .admin-history-facts {grid-template-columns:1fr;} }
 

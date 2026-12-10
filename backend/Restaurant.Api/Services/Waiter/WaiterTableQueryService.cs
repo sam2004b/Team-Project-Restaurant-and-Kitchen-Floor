@@ -10,7 +10,7 @@ public sealed record AssignedTableView(int Id, int TableNumber, int SeatCount);
 
 public sealed record TableOrderView(
     int Id,
-    int DiningTableId,
+    int? DiningTableId,
     DateTime CreatedAtUtc,
     string Status = RestaurantOrderStates.Legacy,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -50,7 +50,7 @@ public sealed class WaiterTableQueryService
         return from order in _db.Orders.AsNoTracking()
                join assignment in CurrentAssignments(restaurantId, membershipId)
                    on new { order.RestaurantId, order.DiningTableId }
-                   equals new { assignment.RestaurantId, assignment.DiningTableId }
+                   equals new { assignment.RestaurantId, DiningTableId = (int?)assignment.DiningTableId }
                where order.RestaurantId == restaurantId
                select order;
     }

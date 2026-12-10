@@ -9,7 +9,7 @@ public sealed class Bill
 {
     public int Id { get; set; }
     public int RestaurantId { get; set; }
-    public int DiningTableId { get; set; }
+    public int? DiningTableId { get; set; }
     public int OrderId { get; set; }
     public RestaurantOrder Order { get; set; } = null!;
 
@@ -20,6 +20,9 @@ public sealed class Bill
     public decimal DiscountAmount { get; set; }
     public decimal TotalAmount { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+
+    // Versioned allocation snapshot; null for an unsplit bill.
+    public string? SplitAllocationsJson { get; set; }
 
     public ICollection<PaymentRecord> Payments { get; set; }
         = new List<PaymentRecord>();

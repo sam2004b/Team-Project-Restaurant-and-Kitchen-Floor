@@ -11,6 +11,8 @@ public class RestaurantAccount
 
     public string Address { get; set; } = string.Empty;
 
+    public string? TimeZoneId { get; set; }
+
     public string NormalizedName { get; private set; }
         = string.Empty;
 

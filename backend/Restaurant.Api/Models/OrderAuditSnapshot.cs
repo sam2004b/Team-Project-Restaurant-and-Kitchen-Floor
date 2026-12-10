@@ -26,7 +26,7 @@ public sealed record OrderAuditItemSnapshot(
 public sealed record OrderAuditSnapshot(
     int Id,
     int RestaurantId,
-    int DiningTableId,
+    int? DiningTableId,
     int? SeatNumber,
     int CreatedByStaffMembershipId,
     string Status,

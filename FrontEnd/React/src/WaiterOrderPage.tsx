@@ -16,8 +16,10 @@ import {
   markWaiterItemServed,
   getWaiterTables,
   openOrCreateOrder,
+  openTakeawayOrder,
   recordWaiterPayment,
   removeOrderItem,
+  setWaiterBillSplit,
   sendOrder,
   updateOrderItem,
 } from "./services/api";
@@ -28,6 +30,7 @@ import type {
   MenuDishResponse,
   OrderDetailsResponse,
   OrderItemDetailsResponse,
+  BillShareAllocationResponse,
   WaiterOrderHistoryEntry,
   WaiterNotificationResponse,
   WaiterTableResponse,
@@ -47,6 +50,17 @@ type ItemDraft = {
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+function formatNotificationLocation(
+  notification: Pick<WaiterNotificationResponse, "orderId" | "orderType" | "diningTableId" | "tableNumber">,
+): string {
+  if (notification.orderType === "Takeaway" || notification.diningTableId === null) {
+    return `Takeaway · Order #${notification.orderId}`;
+  }
+  return notification.tableNumber === null
+    ? `Order #${notification.orderId}`
+    : `Table ${notification.tableNumber} · Order #${notification.orderId}`;
 }
 
 function isPositiveWholeNumber(value: string): boolean {
@@ -74,7 +88,22 @@ function formatBillAmount(amount: number, currencyCode: string): string {
 }
 
 function formatTimelineDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "Time not provided by the current API";
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+}
+
+function formatPreparationDuration(startedAt: string | null, readyAt: string | null): string {
+  if (!startedAt || !readyAt) return "—";
+  const milliseconds = Date.parse(readyAt) - Date.parse(startedAt);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return "Invalid timestamps";
+  const roundedSeconds = Math.floor(milliseconds / 1000);
+  const hours = Math.floor(roundedSeconds / 3600);
+  const minutes = Math.floor((roundedSeconds % 3600) / 60);
+  const seconds = roundedSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
 }
 
 function createExternalPaymentReference(billId: number): string {
@@ -88,7 +117,99 @@ type PaymentReview = {
   amount: number;
   method: BillPaymentMethod;
   externalReference: string;
+  shareId?: number;
 };
+
+type SplitDraft = Record<number, Record<number, string>>;
+
+function equalSplitDraft(items: BillDetailsResponse["items"], shareCount: number): SplitDraft {
+  return Object.fromEntries(items.map((item) => [
+    item.orderItemId,
+    Object.fromEntries(Array.from({ length: shareCount }, (_, index) => [index + 1, "1"])),
+  ]));
+}
+
+function splitDraftFromBill(bill: BillDetailsResponse): SplitDraft {
+  const shares = bill.shares ?? [];
+  return Object.fromEntries(bill.items.map((item) => [
+    item.orderItemId,
+    Object.fromEntries(shares.map((share) => [
+      share.shareId,
+      String(share.allocations.find((allocation) => allocation.orderItemId === item.orderItemId)?.portions ?? 0),
+    ])),
+  ]));
+}
+
+function splitPlanPreview(
+  bill: BillDetailsResponse,
+  shareCount: number,
+  draft: SplitDraft,
+): {
+  valid: boolean;
+  shares: Array<{ shareId: number; allocations: BillShareAllocationResponse[] }>;
+  amounts: Record<number, number>;
+  roundingAdjustedShareIds: number[];
+} {
+  const countIsValid = Number.isSafeInteger(shareCount) && shareCount >= 2 && shareCount <= 100;
+  const safeCount = countIsValid ? shareCount : Math.min(100, Math.max(2, Math.floor(shareCount) || 2));
+  const shareIds = Array.from({ length: safeCount }, (_, index) => index + 1);
+  const shares = shareIds.map((shareId) => ({ shareId, allocations: [] as BillShareAllocationResponse[] }));
+  const weights = new Map(shareIds.map((shareId) => [shareId, 0]));
+  let valid = countIsValid && bill.items.length > 0;
+
+  for (const item of bill.items) {
+    const portions = shareIds.map((shareId) => {
+      const rawValue = draft[item.orderItemId]?.[shareId] ?? "";
+      if (!/^\d+$/.test(rawValue)) {
+        valid = false;
+        return { shareId, portions: 0 };
+      }
+      const value = Number(rawValue);
+      if (!Number.isSafeInteger(value) || value > 1_000_000) valid = false;
+      return { shareId, portions: value };
+    });
+    const linePortions = portions.reduce((sum, allocation) => sum + allocation.portions, 0);
+    if (linePortions < 1) {
+      valid = false;
+      continue;
+    }
+    for (const allocation of portions) {
+      if (allocation.portions === 0) continue;
+      shares.find((share) => share.shareId === allocation.shareId)?.allocations.push({
+        orderItemId: item.orderItemId,
+        portions: allocation.portions,
+      });
+      weights.set(
+        allocation.shareId,
+        (weights.get(allocation.shareId) ?? 0) + item.lineTotal * allocation.portions / linePortions,
+      );
+    }
+  }
+
+  const weightTotal = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
+  const cents = Math.round(bill.totalAmount * 100);
+  const rawCents = shareIds.map((shareId) => ({
+    shareId,
+    raw: weightTotal > 0 ? cents * (weights.get(shareId) ?? 0) / weightTotal : 0,
+  }));
+  const amountsInCents = new Map(rawCents.map(({ shareId, raw }) => [shareId, Math.floor(raw)]));
+  const roundingAdjustedShareIds: number[] = [];
+  let remainingCents = cents - [...amountsInCents.values()].reduce((sum, value) => sum + value, 0);
+  for (const entry of rawCents.sort((first, second) =>
+    (second.raw - Math.floor(second.raw)) - (first.raw - Math.floor(first.raw)) ||
+    first.shareId - second.shareId).slice(0, Math.max(0, remainingCents))) {
+    amountsInCents.set(entry.shareId, (amountsInCents.get(entry.shareId) ?? 0) + 1);
+    roundingAdjustedShareIds.push(entry.shareId);
+    remainingCents--;
+  }
+
+  const amounts = Object.fromEntries(shareIds.map((shareId) => [
+    shareId,
+    (amountsInCents.get(shareId) ?? 0) / 100,
+  ]));
+  if (Object.values(amounts).some((amount) => amount <= 0)) valid = false;
+  return { valid, shares, amounts, roundingAdjustedShareIds };
+}
 
 function WaiterOrderPage() {
   const location = useLocation();
@@ -116,7 +237,7 @@ function WaiterOrderPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historySearch, setHistorySearch] = useState("");
-  const [historyStatusFilter, setHistoryStatusFilter] = useState<"All" | "Closed" | "Legacy">("All");
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<"All" | "Closed" | "Cancelled" | "Legacy">("All");
   const [historyTableFilter, setHistoryTableFilter] = useState("all");
   const [historyDateFilter, setHistoryDateFilter] = useState("");
   const [orderSubmissions, setOrderSubmissions] = useState<KitchenSubmissionResponse[]>([]);
@@ -153,6 +274,12 @@ function WaiterOrderPage() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
   const [paymentValidationError, setPaymentValidationError] = useState<string | null>(null);
+  const [splitGuestCount, setSplitGuestCount] = useState("3");
+  const [splitDraft, setSplitDraft] = useState<SplitDraft>({});
+  const [splitEditorOpen, setSplitEditorOpen] = useState(false);
+  const [splitSaving, setSplitSaving] = useState(false);
+  const [splitError, setSplitError] = useState<string | null>(null);
+  const [selectedShareId, setSelectedShareId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [statusRefreshError, setStatusRefreshError] = useState<string | null>(null);
@@ -181,6 +308,12 @@ function WaiterOrderPage() {
     }, 0) ?? 0,
     [itemDrafts, order],
   );
+  const billShares = bill?.shares ?? [];
+  const splitLocked = billShares.some((share) => share.isPaid) ||
+    (billShares.length > 0 && (bill?.payments.length ?? 0) > 0);
+  const splitPreview = bill && splitEditorOpen
+    ? splitPlanPreview(bill, Number(splitGuestCount), splitDraft)
+    : null;
   const availableDishes = useMemo(
     () => dishes.filter((dish) => dish.isAvailable),
     [dishes],
@@ -190,7 +323,8 @@ function WaiterOrderPage() {
     [orderHistory],
   );
   const historicalOrderEntries = useMemo(
-    () => orderHistory.filter((entry) => entry.status === "Closed" || entry.status === "Legacy"),
+    () => orderHistory.filter((entry) =>
+      entry.status === "Closed" || entry.status === "Cancelled" || entry.status === "Legacy"),
     [orderHistory],
   );
   const filteredHistoricalOrders = useMemo(() => {
@@ -293,11 +427,13 @@ function WaiterOrderPage() {
         timestamp: order.paidAtUtc,
         kind: "closed",
       });
-    } else if (order.status === "Closed") {
+    } else if (order.status === "Closed" || order.status === "Cancelled") {
       events.push({
         id: `order-closed-${order.id}`,
-        title: "Order closed",
-        description: "The order is closed. The current API does not return a close timestamp or cancellation reason for this order.",
+        title: order.status === "Cancelled" ? "Order cancelled" : "Order closed",
+        description: order.status === "Cancelled"
+          ? "The order was cancelled. The current API does not return a cancellation timestamp or reason for this order."
+          : "The order is closed. The current API does not return a close timestamp for this order.",
         timestamp: null,
         kind: "closed",
       });
@@ -340,7 +476,7 @@ function WaiterOrderPage() {
     }
   }, []);
 
-  const refreshOrderSubmissions = useCallback(async (orderId: number, expectedTableId: number) => {
+  const refreshOrderSubmissions = useCallback(async (orderId: number, expectedTableId: number | null) => {
     const requestVersion = ++timelineRequestVersion.current;
     setTimelineLoading(true);
     setTimelineError(null);
@@ -445,7 +581,7 @@ function WaiterOrderPage() {
 
   const refreshOrder = useCallback(async (
     orderId: number,
-    expectedTableId: number,
+    expectedTableId: number | null,
   ): Promise<OrderDetailsResponse> => {
     let updatedOrder: OrderDetailsResponse;
     try {
@@ -464,7 +600,8 @@ function WaiterOrderPage() {
       throw caughtError;
     }
 
-    if (updatedOrder.diningTableId !== expectedTableId) {
+    if (updatedOrder.diningTableId !== expectedTableId ||
+        (updatedOrder.orderType === "Takeaway" && updatedOrder.diningTableId !== null)) {
       setSelectedTableId(null);
       setOrder(null);
       setItemDrafts({});
@@ -505,6 +642,11 @@ function WaiterOrderPage() {
       setPaymentError(null);
       setPaymentNotice(null);
       setPaymentValidationError(null);
+      setSplitGuestCount("3");
+      setSplitDraft({});
+      setSplitEditorOpen(false);
+      setSplitError(null);
+      setSelectedShareId(null);
       return () => { active = false; };
     }
 
@@ -516,6 +658,11 @@ function WaiterOrderPage() {
     setPaymentError(null);
     setPaymentNotice(null);
     setPaymentValidationError(null);
+    setSplitGuestCount("3");
+    setSplitDraft({});
+    setSplitEditorOpen(false);
+    setSplitError(null);
+    setSelectedShareId(null);
 
     void getWaiterBill(currentOrderId)
       .then((loadedBill) => {
@@ -528,6 +675,8 @@ function WaiterOrderPage() {
         setPaymentAmount(loadedBill.balanceDue > 0
           ? loadedBill.balanceDue.toFixed(2)
           : "0.00");
+        setSplitGuestCount(String(loadedBill.shares?.length || 3));
+        setSplitDraft(loadedBill.shares?.length ? splitDraftFromBill(loadedBill) : {});
       })
       .catch((caughtError: unknown) => {
         if (!active) return;
@@ -546,7 +695,7 @@ function WaiterOrderPage() {
     return () => { active = false; };
   }, [authorized, currentOrderId, currentOrderTableId]);
 
-  const refreshBill = async (orderId: number, expectedTableId: number) => {
+  const refreshBill = async (orderId: number, expectedTableId: number | null) => {
     setBillLoading(true);
     setBillError(null);
     try {
@@ -559,6 +708,8 @@ function WaiterOrderPage() {
       setPaymentReview(null);
       setPaymentError(null);
       setPaymentValidationError(null);
+      setSplitGuestCount(String(loadedBill.shares?.length || 3));
+      setSplitDraft(loadedBill.shares?.length ? splitDraftFromBill(loadedBill) : {});
       return loadedBill;
     } catch (caughtError) {
       setBillError(getErrorMessage(caughtError, "Could not refresh this bill."));
@@ -611,6 +762,75 @@ function WaiterOrderPage() {
     }
   };
 
+  const beginSplitEditing = () => {
+    if (!bill || splitLocked || bill.payments.length > 0) return;
+    if (billShares.length > 0) {
+      setSplitGuestCount(String(billShares.length));
+      setSplitDraft(splitDraftFromBill(bill));
+    } else {
+      const count = Number(splitGuestCount);
+      if (!Number.isSafeInteger(count) || count < 2 || count > 100) {
+        setSplitError("Choose between 2 and 100 guests.");
+        return;
+      }
+      setSplitDraft(equalSplitDraft(bill.items, count));
+    }
+    setSplitError(null);
+    setSplitEditorOpen(true);
+  };
+
+  const updateSplitGuestCount = (value: string) => {
+    setSplitGuestCount(value);
+    setSplitError(null);
+    const count = Number(value);
+    if (!bill || !Number.isSafeInteger(count) || count < 2 || count > 100) return;
+    setSplitDraft((current) => Object.fromEntries(bill.items.map((item) => [
+      item.orderItemId,
+      Object.fromEntries(Array.from({ length: count }, (_, index) => {
+        const shareId = index + 1;
+        return [shareId, current[item.orderItemId]?.[shareId] ?? "1"];
+      })),
+    ])));
+  };
+
+  const saveSplitPlan = async () => {
+    if (!bill || splitSaving || splitLocked || bill.payments.length > 0 || operationLock.current) return;
+    const preview = splitPlanPreview(bill, Number(splitGuestCount), splitDraft);
+    if (!preview.valid) {
+      setSplitError("Give each dish at least one portion and make sure every guest has a positive share.");
+      return;
+    }
+
+    operationLock.current = true;
+    setSplitSaving(true);
+    setSplitError(null);
+    try {
+      const updatedBill = await setWaiterBillSplit(bill.id, preview.shares);
+      const returnedShares = updatedBill.shares ?? [];
+      const returnedTotalCents = returnedShares.reduce((sum, share) =>
+        sum + Math.round(share.amount * 100), 0);
+      if (updatedBill.id !== bill.id ||
+          updatedBill.orderId !== bill.orderId ||
+          returnedShares.length !== preview.shares.length ||
+          returnedTotalCents !== Math.round(bill.totalAmount * 100) ||
+          returnedShares.some((share) => share.amount <= 0)) {
+        throw new Error("The API returned an invalid split allocation.");
+      }
+      setBill(updatedBill);
+      setSplitGuestCount(String(returnedShares.length));
+      setSplitDraft(splitDraftFromBill(updatedBill));
+      setSplitEditorOpen(false);
+      setSelectedShareId(null);
+      setPaymentReview(null);
+      setPaymentNotice("Split saved. Guest shares add up to the full bill total.");
+    } catch (caughtError) {
+      setSplitError(getErrorMessage(caughtError, "Could not save this split."));
+    } finally {
+      operationLock.current = false;
+      setSplitSaving(false);
+    }
+  };
+
   const reviewPaymentEntry = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!bill || bill.balanceDue <= 0 || paymentSubmitting) return;
@@ -632,6 +852,20 @@ function WaiterOrderPage() {
       setPaymentValidationError(`Payment cannot exceed the remaining balance of ${formatBillAmount(bill.balanceDue, bill.currencyCode)}.`);
       return;
     }
+    let shareId: number | undefined;
+    const shares = bill.shares ?? [];
+    if (shares.length > 0) {
+      const selectedShare = shares.find((share) => share.shareId === selectedShareId);
+      if (!selectedShare || selectedShare.isPaid) {
+        setPaymentValidationError("Select an unpaid guest share before continuing.");
+        return;
+      }
+      if (Math.round(amount * 100) !== Math.round(selectedShare.amount * 100)) {
+        setPaymentValidationError(`Payment must match this guest's share of ${formatBillAmount(selectedShare.amount, bill.currencyCode)}.`);
+        return;
+      }
+      shareId = selectedShare.shareId;
+    }
     setPaymentValidationError(null);
     setPaymentError(null);
     setPaymentNotice(null);
@@ -639,6 +873,7 @@ function WaiterOrderPage() {
       amount: Math.round(amount * 100) / 100,
       method: paymentMethod,
       externalReference: createExternalPaymentReference(bill.id),
+      shareId,
     });
   };
 
@@ -658,6 +893,7 @@ function WaiterOrderPage() {
         paymentReview.amount,
         paymentReview.method,
         paymentReview.externalReference,
+        paymentReview.shareId,
       );
       if (!result.payment || !result.bill ||
           result.bill.id !== bill.id ||
@@ -665,12 +901,14 @@ function WaiterOrderPage() {
           result.bill.diningTableId !== order.diningTableId ||
           result.payment.amount !== paymentReview.amount ||
           result.payment.method !== paymentReview.method ||
-          result.payment.externalReference !== paymentReview.externalReference) {
+          result.payment.externalReference !== paymentReview.externalReference ||
+          (paymentReview.shareId != null && result.payment.shareId !== paymentReview.shareId)) {
         throw new Error("The API response did not confirm the payment details for this bill.");
       }
 
       setBill(result.bill);
       setPaymentReview(null);
+      setSelectedShareId(null);
       setPaymentAmount(result.bill.balanceDue > 0
         ? result.bill.balanceDue.toFixed(2)
         : "0.00");
@@ -685,8 +923,9 @@ function WaiterOrderPage() {
         setOrderHistory((current) => current.map((entry) => entry.id === order.id
           ? { ...entry, status: "Closed" }
           : entry));
-        const availableSeatLabel = order.seatNumber != null ? `Seat ${order.seatNumber}` : "The seat";
-        setNotice(`Order #${order.id} is fully paid and closed. It has moved to Order history, and ${availableSeatLabel} is available for a new order.`);
+        setNotice(order.orderType === "Takeaway"
+          ? `Takeaway order #${order.id} is fully paid and closed. No table was occupied or released.`
+          : `Order #${order.id} is fully paid and closed. It has moved to Order history, and ${order.seatNumber != null ? `seat ${order.seatNumber}` : "the seat"} is available for a new order.`);
         void refreshOrderHistory(false);
       }
     } catch (caughtError) {
@@ -699,7 +938,7 @@ function WaiterOrderPage() {
 
   const refreshSubmittedStatuses = useCallback(async (
     orderId: number,
-    expectedTableId: number,
+    expectedTableId: number | null,
   ) => {
     if (statusRefreshInFlight.current || operationLock.current) return;
     statusRefreshInFlight.current = true;
@@ -958,9 +1197,31 @@ function WaiterOrderPage() {
     }
   };
 
+  const openTakeaway = async () => {
+    if (operationLock.current) return;
+    operationLock.current = true;
+    setSelectedTableId(null);
+    setOrder(null);
+    setItemDrafts({});
+    setOpening(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const opened = await openTakeawayOrder();
+      await refreshOrder(opened.orderId, null);
+      void refreshOrderHistory(false);
+      setNotice(`Takeaway order #${opened.orderId} opened. No table or seat was reserved.`);
+    } catch (caughtError) {
+      setError(getErrorMessage(caughtError, "Could not open a takeaway order."));
+    } finally {
+      operationLock.current = false;
+      setOpening(false);
+    }
+  };
+
   const openHistoryOrder = async (entry: WaiterOrderHistoryEntry) => {
     if (operationLock.current) return;
-    if (!tables.some((table) => table.id === entry.diningTableId)) {
+    if (entry.orderType !== "Takeaway" && !tables.some((table) => table.id === entry.diningTableId)) {
       setHistoryError("This order's table is no longer assigned to you. Refresh the history to update the list.");
       return;
     }
@@ -1369,7 +1630,7 @@ function WaiterOrderPage() {
                 {notificationLoading ? "Refreshing..." : "Refresh notifications"}
               </button>
             </div>
-            <p className="staff-help">Newly prepared dishes for your assigned tables. Mark each dish served after delivery.</p>
+            <p className="staff-help">Newly prepared dishes for your assigned tables and takeaway orders you opened. Mark each dish served after delivery.</p>
             {notificationError && <p className="staff-notice error" role="alert">{notificationError}<button type="button" className="staff-text-button" onClick={() => void refreshNotifications(true)}>Try again</button></p>}
             {notificationLoading && notifications.length === 0 ? (
               <div className="waiter-notification-loading" role="status" aria-busy="true"><span className="admin-spinner" /> Loading ready dishes...</div>
@@ -1382,7 +1643,7 @@ function WaiterOrderPage() {
                     <div className="waiter-notification-main">
                       <span className={`waiter-notification-status ${notification.serviceStatus === "Served" ? "served" : "ready"}`}>{notification.serviceStatus === "Served" ? "Served" : "Ready to deliver"}</span>
                       <strong>{notification.dishName}{notification.quantity > 1 ? ` × ${notification.quantity}` : ""}</strong>
-                      <span className="waiter-notification-table">Table {notification.tableNumber} · Order #{notification.orderId}</span>
+                      <span className="waiter-notification-table">{formatNotificationLocation(notification)}</span>
                       <time dateTime={notification.createdAtUtc}>{new Date(notification.createdAtUtc).toLocaleTimeString()}</time>
                     </div>
                     <button type="button" className="kitchen-status-button ready" disabled={servingItemId !== null || notification.serviceStatus === "Served"} onClick={() => void handleMarkServed(notification)}>
@@ -1396,7 +1657,7 @@ function WaiterOrderPage() {
         )}
         {readyToast && authorized && (
           <aside className="waiter-ready-toast" role="status" aria-live="polite">
-            <div><span className="waiter-toast-kicker">Dish ready</span><strong>{readyToast.dishName}</strong><span>Table {readyToast.tableNumber}{readyToast.quantity > 1 ? ` · × ${readyToast.quantity}` : ""}</span></div>
+            <div><span className="waiter-toast-kicker">Dish ready</span><strong>{readyToast.dishName}</strong><span>{formatNotificationLocation(readyToast)}{readyToast.quantity > 1 ? ` · × ${readyToast.quantity}` : ""}</span></div>
             <button type="button" aria-label="Dismiss ready dish notification" onClick={() => setReadyToast(null)}>×</button>
           </aside>
         )}
@@ -1426,7 +1687,7 @@ function WaiterOrderPage() {
             {waiterPage === "new" && (
             <section id="waiter-new-order" className="staff-card waiter-sidebar-target waiter-navigation-page">
               <div className="staff-card-heading">
-                <div><p className="eyebrow">ASSIGNED TABLES</p><h2>Choose a table</h2></div>
+                <div><p className="eyebrow">ORDER TYPE</p><h2>Choose dine-in or takeaway</h2></div>
                 <button
                   type="button"
                   className="secondary-button"
@@ -1435,6 +1696,25 @@ function WaiterOrderPage() {
                 >
                   {refreshingTables ? "Refreshing..." : "Refresh assignments"}
                 </button>
+              </div>
+              <div className="waiter-order-type-choice">
+                <button
+                  type="button"
+                  className="waiter-order-type-card takeaway"
+                  disabled={opening || refreshingTables || savingItem || sending || busyItemId !== null}
+                  onClick={() => void openTakeaway()}
+                >
+                  <span className="waiter-order-type-icon" aria-hidden="true">TA</span>
+                  <div>
+                    <strong>Create takeaway order</strong>
+                    <span>No table or seat required</span>
+                  </div>
+                  <span className="waiter-order-type-action">Start order</span>
+                </button>
+              </div>
+              <div className="waiter-dine-in-heading">
+                <p className="eyebrow">DINE-IN</p>
+                <h3>Choose an assigned table</h3>
               </div>
               {refreshingTables ? (
                 <p className="staff-help" role="status">Refreshing assigned tables...</p>
@@ -1528,7 +1808,11 @@ function WaiterOrderPage() {
                         onClick={() => void openHistoryOrder(entry)}
                       >
                         <strong>Order #{entry.id}</strong>
-                        <span>{table ? `Table ${table.tableNumber}` : "Assigned table"}{entry.seatNumber != null ? ` · Seat ${entry.seatNumber}` : ""}</span>
+                        <span>{entry.orderType === "Takeaway"
+                          ? "Takeaway · No table or seat"
+                          : table
+                            ? `Table ${table.tableNumber}${entry.seatNumber != null ? ` · Seat ${entry.seatNumber}` : ""}`
+                            : "Assigned table"}</span>
                         <time dateTime={entry.createdAtUtc}>{new Date(entry.createdAtUtc).toLocaleString()}</time>
                         <span className="waiter-order-history-action">{entry.status} · {order?.id === entry.id ? "Viewing" : "Open order"}</span>
                       </button>
@@ -1571,9 +1855,10 @@ function WaiterOrderPage() {
                 </label>
                 <label>
                   Status
-                  <select value={historyStatusFilter} onChange={(event) => setHistoryStatusFilter(event.target.value as "All" | "Closed" | "Legacy")}>
+                  <select value={historyStatusFilter} onChange={(event) => setHistoryStatusFilter(event.target.value as "All" | "Closed" | "Cancelled" | "Legacy")}>
                     <option value="All">All history</option>
                     <option value="Closed">Closed</option>
+                    <option value="Cancelled">Cancelled</option>
                     <option value="Legacy">Legacy</option>
                   </select>
                 </label>
@@ -1636,7 +1921,11 @@ function WaiterOrderPage() {
                         onClick={() => void openHistoryOrder(entry)}
                       >
                         <strong>Order #{entry.id}</strong>
-                        <span>{table ? `Table ${table.tableNumber}` : "Assigned table"}{entry.seatNumber != null ? ` · Seat ${entry.seatNumber}` : " · No seat assigned"}</span>
+                        <span>{entry.orderType === "Takeaway"
+                          ? "Takeaway · No table or seat"
+                          : table
+                            ? `Table ${table.tableNumber}${entry.seatNumber != null ? ` · Seat ${entry.seatNumber}` : " · No seat assigned"}`
+                            : "Assigned table"}</span>
                         <time dateTime={entry.createdAtUtc}>{new Date(entry.createdAtUtc).toLocaleString()}</time>
                         <span className="waiter-order-history-action">{entry.status} · {order?.id === entry.id ? "Viewing" : "View details"}</span>
                       </button>
@@ -1647,14 +1936,16 @@ function WaiterOrderPage() {
             </section>
             )}
 
-            {((waiterPage === "new" && order) || (waiterPage === "active" && orderIsActive) || (waiterPage === "history" && order && !orderIsActive)) && order && activeTable && !refreshingTables && (
+            {((waiterPage === "new" && order) || (waiterPage === "active" && orderIsActive) || (waiterPage === "history" && order && !orderIsActive)) && order && (order.orderType === "Takeaway" || activeTable) && !refreshingTables && (
               <section className="staff-card order-composer" aria-labelledby="order-heading">
                 <div className="staff-card-heading">
                   <div>
                     <p className="eyebrow">
-                      TABLE {activeTable.tableNumber}{order.seatNumber ? ` / SEAT ${order.seatNumber}` : ""} / ORDER #{order.id}
+                      {order.orderType === "Takeaway"
+                        ? `TAKEAWAY / ORDER #${order.id}`
+                        : `TABLE ${activeTable?.tableNumber}${order.seatNumber ? ` / SEAT ${order.seatNumber}` : ""} / ORDER #${order.id}`}
                     </p>
-                    <h2 id="order-heading">{order.status === "Sent" ? "Sent to kitchen · Still active" : order.status === "Closed" ? "Order closed" : "Order draft"}</h2>
+                    <h2 id="order-heading">{order.status === "Sent" ? "Sent to kitchen · Still active" : order.status === "Cancelled" ? "Order cancelled" : order.status === "Closed" ? "Order closed" : "Order draft"}</h2>
                   </div>
                   <div className="order-header-actions">
                     <button
@@ -1732,6 +2023,49 @@ function WaiterOrderPage() {
                   </p>
                 </section>
 
+                {order.items.some((item) => item.kitchenSubmissionId != null) && (
+                  <section className="waiter-preparation-report" aria-labelledby="waiter-preparation-report-title">
+                    <div className="waiter-preparation-report-heading">
+                      <div>
+                        <p className="eyebrow">KITCHEN PERFORMANCE</p>
+                        <h3 id="waiter-preparation-report-title">Dish preparation times</h3>
+                      </div>
+                    </div>
+                    <div className="waiter-preparation-table-wrap">
+                      <table className="waiter-preparation-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Dish</th>
+                            <th scope="col">Started</th>
+                            <th scope="col">Ready</th>
+                            <th scope="col">Duration</th>
+                            <th scope="col">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {order.items.filter((item) => item.kitchenSubmissionId != null).map((item) => (
+                            <tr key={item.id}>
+                              <td><strong>{item.dishName}</strong><small>× {item.quantity}</small></td>
+                              <td>{formatTimelineDate(item.preparationStartedAtUtc)}</td>
+                              <td>{formatTimelineDate(item.readyAtUtc)}</td>
+                              <td>{item.preparationStatus === "Ready"
+                                ? formatPreparationDuration(item.preparationStartedAtUtc, item.readyAtUtc)
+                                : "—"}</td>
+                              <td>
+                                <span className={`waiter-preparation-status status-${item.preparationStatus.toLowerCase()}`}>
+                                  {item.preparationStatus === "New" ? "Not started"
+                                    : item.preparationStatus === "Preparing" ? "In progress"
+                                    : "Completed"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
                 {orderIsActive && hasSubmittedItems && (
                   <p className="staff-notice warning" id="waiter-cancel-unavailable" role="status">
                     This order contains items already sent to the kitchen. The current waiter cancellation endpoint
@@ -1771,7 +2105,7 @@ function WaiterOrderPage() {
                   </div>
                 )}
 
-                {order.status === "Closed" && (
+                {(order.status === "Closed" || order.status === "Cancelled") && (
                   <p className="staff-help">This order is closed and cannot be changed.</p>
                 )}
 
@@ -1987,13 +2321,17 @@ function WaiterOrderPage() {
             )}
             {waiterPage === "payments" && (
             <div id="waiter-billing" className="waiter-billing-navigation-target waiter-sidebar-target waiter-navigation-page">
-              {order && activeTable && !refreshingTables ? (
+              {order && (order.orderType === "Takeaway" || activeTable) && !refreshingTables ? (
                 <section className="staff-card waiter-billing-card" aria-labelledby="waiter-billing-heading">
                 <div className="staff-card-heading waiter-billing-heading">
                   <div>
                     <p className="eyebrow">CHECKOUT / PAYMENT</p>
                     <h2 id="waiter-billing-heading">Bill preview & payment</h2>
-                    <p className="staff-help">Order #{order.id} · Table {activeTable.tableNumber}{order.seatNumber ? ` · Seat ${order.seatNumber}` : ""}</p>
+                    <p className="staff-help">
+                      {order.orderType === "Takeaway"
+                        ? `Takeaway order #${order.id}`
+                        : `Order #${order.id} · Table ${activeTable?.tableNumber}${order.seatNumber ? ` · Seat ${order.seatNumber}` : ""}`}
+                    </p>
                   </div>
                   {bill && (
                     <button
@@ -2024,11 +2362,15 @@ function WaiterOrderPage() {
                       <strong>{order.items.length === 0
                         ? "This order has no items yet"
                         : allItemsServed ? "All dishes served — ready to bill"
-                        : "Complete table service before billing"}</strong>
+                        : order.orderType === "Takeaway"
+                          ? "Takeaway dishes must be marked served before billing"
+                          : "Complete table service before billing"}</strong>
                       <p>{order.items.length === 0
                         ? "Add and serve at least one dish before preparing the bill."
                         : !allItemsServed
-                          ? `${servedItemCount} of ${order.items.length} dish lines served. The bill becomes available once every dish has been marked Served.`
+                          ? order.orderType === "Takeaway"
+                            ? `${servedItemCount} of ${order.items.length} dish lines served. The waiter workspace cannot mark takeaway dishes served yet, so the billing checks cannot be completed.`
+                            : `${servedItemCount} of ${order.items.length} dish lines served. The bill becomes available once every dish has been marked Served.`
                           : "All dishes are served. Prepare the bill to review the total and collect payment."}</p>
                       {!allItemsServed && order.items.length > 0 && (
                         <ul className="waiter-unserved-dishes">
@@ -2124,6 +2466,231 @@ function WaiterOrderPage() {
                       </aside>
                     </div>
 
+                    <section className="waiter-split-panel" aria-labelledby="waiter-split-heading">
+                      <div className="waiter-split-heading">
+                        <div>
+                          <p className="eyebrow">SHARED CHECK</p>
+                          <h3 id="waiter-split-heading">Split bill by guest</h3>
+                          <p>Allocate each dish in parts. Guest totals update as you adjust portions.</p>
+                        </div>
+                      </div>
+                      {billShares.length === 0 ? (
+                        <div className="waiter-split-start">
+                          <label>
+                            Number of guests
+                            <input
+                              type="number"
+                              min="2"
+                              max="100"
+                              step="1"
+                              value={splitGuestCount}
+                              disabled={bill.payments.length > 0}
+                              onChange={(event) => {
+                                setSplitGuestCount(event.target.value);
+                                setSplitError(null);
+                              }}
+                            />
+                          </label>
+                          <div>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={bill.payments.length > 0 || splitSaving || bill.items.length === 0}
+                              onClick={beginSplitEditing}
+                            >
+                              Set up equal split
+                            </button>
+                          </div>
+                          <p>Equal split starts with one part of every dish for each guest. You can adjust parts before saving.</p>
+                          {bill.payments.length > 0 && <p className="waiter-split-lock-note">A bill with recorded payments cannot be split.</p>}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="waiter-split-guests">
+                            {billShares.map((share) => (
+                              <article className={`waiter-split-guest${share.isPaid ? " paid" : ""}`} key={share.shareId}>
+                                <div className="waiter-split-guest-heading">
+                                  <strong>Guest {share.shareId}</strong>
+                                  <span className={share.isPaid ? "paid" : ""}>{share.isPaid ? "Paid" : "Unpaid"}</span>
+                                </div>
+                                <strong className="waiter-split-amount">{formatBillAmount(share.amount, bill.currencyCode)}</strong>
+                                <ul>
+                                  {share.allocations.map((allocation) => {
+                                    const line = bill.items.find((item) => item.orderItemId === allocation.orderItemId);
+                                    return line ? (
+                                      <li key={allocation.orderItemId}>
+                                        {line.dishName} <span>{allocation.portions} {allocation.portions === 1 ? "part" : "parts"}</span>
+                                      </li>
+                                    ) : null;
+                                  })}
+                                </ul>
+                                <button
+                                  type="button"
+                                  className={selectedShareId === share.shareId ? "primary-button" : "secondary-button"}
+                                  disabled={share.isPaid || bill.balanceDue <= 0 || paymentSubmitting || paymentReview !== null}
+                                  onClick={() => {
+                                    setSelectedShareId(share.shareId);
+                                    setPaymentAmount(share.amount.toFixed(2));
+                                    setPaymentValidationError(null);
+                                    setPaymentError(null);
+                                  }}
+                                >
+                                  {share.isPaid ? "Share paid" : selectedShareId === share.shareId ? "Selected to pay" : "Pay this share"}
+                                </button>
+                              </article>
+                            ))}
+                          </div>
+                          <div className="waiter-split-total">
+                            <span>Guest shares total</span>
+                            <strong>{formatBillAmount(
+                              billShares.reduce((sum, share) => sum + share.amount, 0),
+                              bill.currencyCode,
+                            )}</strong>
+                            <span>Bill total · {formatBillAmount(bill.totalAmount, bill.currencyCode)}</span>
+                          </div>
+                          {splitLocked && (
+                            <p className="waiter-split-lock-note" role="status">
+                              A share has been paid. Split allocations are locked and cannot be edited.
+                            </p>
+                          )}
+                          {!splitLocked && bill.payments.length === 0 && !splitEditorOpen && (
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={splitSaving || paymentReview !== null}
+                              onClick={beginSplitEditing}
+                            >
+                              Edit guest parts
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {splitEditorOpen && splitPreview && (
+                        <div className="waiter-split-editor">
+                          <div className="waiter-split-editor-heading">
+                            <div>
+                              <strong>Guest and dish parts</strong>
+                              <p>Use whole-number weights. Zero means this guest has no part of that dish.</p>
+                            </div>
+                            <label>
+                              Guests
+                              <input
+                                type="number"
+                                min="2"
+                                max="100"
+                                step="1"
+                                value={splitGuestCount}
+                                disabled={splitSaving}
+                                onChange={(event) => updateSplitGuestCount(event.target.value)}
+                              />
+                            </label>
+                          </div>
+                          <div className="waiter-bill-table-wrap waiter-split-table-wrap">
+                            <table className="waiter-bill-table waiter-split-table">
+                              <thead>
+                                <tr>
+                                  <th scope="col">Dish</th>
+                                  <th scope="col">Line total</th>
+                                  {splitPreview.shares.map((share) => (
+                                    <th scope="col" key={share.shareId}>Guest {share.shareId} parts</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {bill.items.map((line) => (
+                                  <tr key={line.orderItemId}>
+                                    <td><strong>{line.dishName}</strong><small>× {line.quantity}</small></td>
+                                    <td>{formatBillAmount(line.lineTotal, bill.currencyCode)}</td>
+                                    {splitPreview.shares.map((share) => (
+                                      <td key={share.shareId}>
+                                        <label className="waiter-split-visually-hidden" htmlFor={`split-${line.orderItemId}-${share.shareId}`}>
+                                          Guest {share.shareId} portions of {line.dishName}
+                                        </label>
+                                        <input
+                                          id={`split-${line.orderItemId}-${share.shareId}`}
+                                          type="number"
+                                          min="0"
+                                          max="1000000"
+                                          step="1"
+                                          inputMode="numeric"
+                                          value={splitDraft[line.orderItemId]?.[share.shareId] ?? ""}
+                                          disabled={splitSaving}
+                                          onChange={(event) => {
+                                            setSplitDraft((current) => ({
+                                              ...current,
+                                              [line.orderItemId]: {
+                                                ...current[line.orderItemId],
+                                                [share.shareId]: event.target.value,
+                                              },
+                                            }));
+                                            setSplitError(null);
+                                          }}
+                                        />
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                          <div className="waiter-split-preview" aria-live="polite">
+                            {splitPreview.shares.map((share) => (
+                              <div key={share.shareId}>
+                                <span>Guest {share.shareId} running total</span>
+                                <strong>{splitPreview.valid
+                                  ? formatBillAmount(splitPreview.amounts[share.shareId] ?? 0, bill.currencyCode)
+                                  : "Complete parts"}</strong>
+                              </div>
+                            ))}
+                            <div className="waiter-split-preview-total">
+                              <span>All shares</span>
+                              <strong>{splitPreview.valid
+                                ? `${formatBillAmount(
+                                  Object.values(splitPreview.amounts).reduce((sum, amount) => sum + amount, 0),
+                                  bill.currencyCode,
+                                )} / ${formatBillAmount(bill.totalAmount, bill.currencyCode)}`
+                                : `Complete allocations / ${formatBillAmount(bill.totalAmount, bill.currencyCode)}`}</strong>
+                            </div>
+                          </div>
+                          {splitPreview.valid && (
+                            <p className="waiter-split-rounding-feedback" role="status">
+                              {splitPreview.roundingAdjustedShareIds.length > 0
+                                ? `Cent rounding adds ${formatBillAmount(
+                                  splitPreview.roundingAdjustedShareIds.length / 100,
+                                  bill.currencyCode,
+                                )} across ${splitPreview.roundingAdjustedShareIds.map((shareId) => `Guest ${shareId}`).join(", ")}.`
+                                : "No cent rounding is needed."}
+                              {" "}All shares balance to {formatBillAmount(bill.totalAmount, bill.currencyCode)}.
+                            </p>
+                          )}
+                          {splitError && <p className="staff-notice error" role="alert">{splitError}</p>}
+                          <div className="waiter-split-actions">
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={splitSaving}
+                              onClick={() => {
+                                setSplitEditorOpen(false);
+                                setSplitError(null);
+                              }}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              className="primary-button"
+                              disabled={!splitPreview.valid || splitSaving}
+                              onClick={() => void saveSplitPlan()}
+                            >
+                              {splitSaving ? "Saving split..." : "Save split"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {splitError && !splitEditorOpen && <p className="staff-notice error" role="alert">{splitError}</p>}
+                    </section>
+
                     {bill.payments.length > 0 && (
                       <div className="waiter-payment-history">
                         <h3>Payment history</h3>
@@ -2153,7 +2720,7 @@ function WaiterOrderPage() {
                         <strong>Payment complete</strong>
                         <span>This bill is fully paid. Order #{bill.orderId} is closed.</span>
                       </div>
-                    ) : order.status === "Closed" ? (
+                    ) : order.status === "Closed" || order.status === "Cancelled" ? (
                       <div className="waiter-billing-state error" role="status">
                         <strong>Payment cannot be recorded for this closed order.</strong>
                         <span>The backend only accepts payments while the order remains active. Contact a manager to resolve the outstanding balance.</span>
@@ -2175,6 +2742,7 @@ function WaiterOrderPage() {
                           <h3 id="waiter-payment-review-heading">Review before recording</h3>
                         </div>
                         <dl>
+                          {paymentReview.shareId != null && <div><dt>Guest</dt><dd>{paymentReview.shareId}</dd></div>}
                           <div><dt>Payment amount</dt><dd>{formatBillAmount(paymentReview.amount, bill.currencyCode)}</dd></div>
                           <div><dt>Method</dt><dd>{paymentReview.method}</dd></div>
                           <div><dt>Remaining after payment</dt><dd>{formatBillAmount(Math.max(0, bill.balanceDue - paymentReview.amount), bill.currencyCode)}</dd></div>
@@ -2198,12 +2766,15 @@ function WaiterOrderPage() {
                     ) : (
                       <form className="waiter-payment-entry" onSubmit={reviewPaymentEntry}>
                         <div className="waiter-payment-entry-heading">
-                          <div><p className="eyebrow">PAYMENT ENTRY</p><h3>Record a payment</h3></div>
+                          <div><p className="eyebrow">PAYMENT ENTRY</p><h3>{billShares.length > 0 ? "Pay a guest share" : "Record a payment"}</h3></div>
                           <span>{bill.paymentStatus === "PartiallyPaid" ? "Outstanding balance" : "Awaiting payment"}</span>
                         </div>
+                        {billShares.length > 0 && selectedShareId === null && (
+                          <p className="waiter-payment-disclaimer">Choose an unpaid guest share above. Split-share payments must match the exact allocated amount.</p>
+                        )}
                         <div className="waiter-payment-fields">
                           <label>
-                            Amount ({bill.currencyCode})
+                            {billShares.length > 0 ? `Guest share (${bill.currencyCode})` : `Amount (${bill.currencyCode})`}
                             <input
                               type="number"
                               min="0.01"
@@ -2211,6 +2782,8 @@ function WaiterOrderPage() {
                               step="0.01"
                               inputMode="decimal"
                               required
+                              readOnly={billShares.length > 0}
+                              disabled={billShares.length > 0 && selectedShareId === null}
                               value={paymentAmount}
                               onChange={(event) => { setPaymentAmount(event.target.value); setPaymentValidationError(null); }}
                             />
@@ -2225,8 +2798,10 @@ function WaiterOrderPage() {
                           </label>
                         </div>
                         {paymentValidationError && <p className="staff-notice error" role="alert">{paymentValidationError}</p>}
-                        <p className="waiter-payment-disclaimer">Partial payments are supported. The order closes when the full balance is recorded. Card selection records the method only; it does not process a card transaction.</p>
-                        <button type="submit" className="primary-button" disabled={paymentSubmitting || bill.balanceDue <= 0}>
+                        <p className="waiter-payment-disclaimer">{billShares.length > 0
+                          ? "Each guest share is paid in full as one payment. Allocation edits are locked after the first guest pays."
+                          : "Partial payments are supported. The order closes when the full balance is recorded. Card selection records the method only; it does not process a card transaction."}</p>
+                        <button type="submit" className="primary-button" disabled={paymentSubmitting || bill.balanceDue <= 0 || (billShares.length > 0 && selectedShareId === null)}>
                           Review payment
                         </button>
                       </form>
