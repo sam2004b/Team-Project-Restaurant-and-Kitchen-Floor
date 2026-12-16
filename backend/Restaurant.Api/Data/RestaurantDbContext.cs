@@ -39,6 +39,8 @@ namespace Restaurant.Api.Data
 
         public DbSet<Reservation> Reservations => Set<Reservation>();
 
+        public DbSet<KitchenStation> KitchenStations => Set<KitchenStation>();
+
         public DbSet<DiningTable> DiningTables =>
             Set<DiningTable>();
 
@@ -367,6 +369,25 @@ namespace Restaurant.Api.Data
                     .HasForeignKey<RestaurantSettings>(
                         s => s.RestaurantId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<KitchenStation>(entity =>
+            {
+                entity.ToTable("kitchen_stations", table =>
+                    table.HasCheckConstraint("CK_kitchen_stations_name_not_blank",
+                        "length(btrim(\"Name\")) > 0"));
+
+                entity.HasKey(s => s.Id);
+                // Future dish/assignment FKs must include RestaurantId and use Restrict.
+                entity.HasAlternateKey(s => new { s.RestaurantId, s.Id });
+                entity.Property(s => s.Name).IsRequired().HasMaxLength(KitchenStation.MaxNameLength);
+                entity.Property(s => s.NormalizedName).IsRequired()
+                    .HasMaxLength(KitchenStation.MaxNameLength)
+                    .HasComputedColumnSql("upper(btrim(\"Name\"))", stored: true);
+                entity.HasIndex(s => new { s.RestaurantId, s.NormalizedName })
+                    .IsUnique().HasDatabaseName(KitchenStation.UniqueNameIndex);
+                entity.HasOne(s => s.Restaurant).WithMany()
+                    .HasForeignKey(s => s.RestaurantId).OnDelete(DeleteBehavior.Restrict);
             });
 
             modelBuilder.Entity<DiningTable>(entity =>
