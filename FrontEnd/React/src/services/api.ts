@@ -632,6 +632,46 @@ export interface RestaurantSettingsResponse {
     updatedAtUtc: string;
 }
 
+export interface KitchenStationResponse {
+    id: number;
+    restaurantId: number;
+    name: string;
+    isActive: boolean;
+}
+
+export function getKitchenStations(restaurantId: number): Promise<KitchenStationResponse[]> {
+    return apiGet<KitchenStationResponse[]>(`/restaurants/${restaurantId}/stations`);
+}
+
+export function createKitchenStation(
+    restaurantId: number,
+    name: string,
+): Promise<KitchenStationResponse> {
+    return apiSend<KitchenStationResponse>(`/restaurants/${restaurantId}/stations`, "POST", { name });
+}
+
+export function renameKitchenStation(
+    restaurantId: number,
+    stationId: number,
+    name: string,
+): Promise<KitchenStationResponse> {
+    return apiSend<KitchenStationResponse>(
+        `/restaurants/${restaurantId}/stations/${stationId}`,
+        "PUT",
+        { name },
+    );
+}
+
+export function deactivateKitchenStation(
+    restaurantId: number,
+    stationId: number,
+): Promise<KitchenStationResponse> {
+    return apiRequest<KitchenStationResponse>(
+        `/restaurants/${restaurantId}/stations/${stationId}/deactivate`,
+        { method: "PATCH" },
+    );
+}
+
 export interface StaffAssignmentResponse {
     id: number;
     staffMembershipId: number;

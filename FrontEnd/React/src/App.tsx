@@ -14,6 +14,7 @@ import { AcceptInvitationPage, StaffLoginPage, StaffManagementPage } from "./Sta
 import { WaiterTablesPage } from "./RestaurantConfigurationPanel";
 import RestaurantSettingsPage from "./RestaurantSettingsPage";
 import ChefAvailabilityPage from "./ChefAvailabilityPage";
+import KitchenStationsPage from "./KitchenStationsPage";
 import { formatPrice } from "./services/currency";
 import WaiterOrderPage from "./WaiterOrderPage";
 import KitchenOrdersPage from "./KitchenOrdersPage";
@@ -402,6 +403,7 @@ function StaffWorkspaceLayout() {
           { label: "Order history", path: "/admin/order-history" },
           { label: "History by waiter", path: "/admin/waiter-order-history" },
         ] : []),
+        ...(role === "Administrator" ? [{ label: "Kitchen stations", path: "/admin/stations" }] : []),
         { label: "Staff and access", path: "/admin/staff" },
         { label: "Settings", path: "/admin/settings" },
       ];
@@ -514,6 +516,7 @@ function App() {
       <Route element={<StaffWorkspaceLayout />}>
         <Route path="/admin/dishes" element={protect(["PlatformAdmin", "Administrator", "Reception Manager"], <AdminDishesPage />)} />
         <Route path="/admin/order-history" element={protect(["Administrator", "PlatformAdmin"], <AdminOrderHistoryPage />)} />
+        <Route path="/admin/stations" element={protect(["Administrator"], <KitchenStationsPage />)} />
         <Route path="/admin/daily-reports" element={protect(["Administrator", "PlatformAdmin"], <DailyReportsPage />)} />
         <Route path="/admin/reports" element={protect(["Administrator", "PlatformAdmin"], <SalesReportsPage />)} />
         <Route path="/admin/waiter-order-history" element={protect(["Administrator", "PlatformAdmin"], <AdminOrderHistoryPage />)} />
