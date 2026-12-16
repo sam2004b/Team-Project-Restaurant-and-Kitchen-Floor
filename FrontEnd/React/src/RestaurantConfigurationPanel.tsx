@@ -345,7 +345,7 @@ export function RestaurantConfigurationPanel({
         {activeTab === "tables" && (
           <div className="configuration-table-toolbar">
             <p className="staff-help">Table numbers must be unique. New tables use the configured default seat capacity.</p>
-            <button type="button" className="primary-button" onClick={() => {
+            <button type="button" className="primary-button configuration-new-table-button" onClick={() => {
               setTableNumberDraft("");
               setSeatCountDraft(defaultTableSeatCount);
               setCreateTableErrors([]);
@@ -421,7 +421,7 @@ export function RestaurantConfigurationPanel({
                                 <option key={waiter.id} value={String(waiter.id)}>{waiter.userName}</option>
                               ))}
                             </select>
-                            <button type="button" className="staff-text-button" disabled={saving || tablesLoading || (!assignmentDrafts[table.id] && !table.assignment)} onClick={() => void saveAssignment(table)}>
+                            <button type="button" className="staff-text-button configuration-save-assignment" disabled={saving || tablesLoading || (!assignmentDrafts[table.id] && !table.assignment)} onClick={() => void saveAssignment(table)}>
                               {saving ? "Saving..." : "Save assignment"}
                             </button>
                           </div>
