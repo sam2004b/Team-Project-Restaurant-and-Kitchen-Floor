@@ -5,16 +5,25 @@ import ChefAvailabilityPage from "./ChefAvailabilityPage";
 import { apiBaseUrl } from "./services/api";
 import {
   ApiError,
+  assignDishKitchenStation,
   createDish,
   getAdminDishes,
   getDishDetails,
+  getDishKitchenStationAssignment,
+  getKitchenStations,
+  getSelectedRestaurantId,
   uploadDishImage,
   updateDishAvailability,
   updateDish,
 } from "./services/api";
-import type { DishDetailsResponse, SaveDishRequest } from "./services/api";
+import type {
+  DishDetailsResponse,
+  KitchenStationResponse,
+  SaveDishRequest,
+} from "./services/api";
 import { formatPrice } from "./services/currency";
 import { useMenuUpdates } from "./services/useMenuUpdates";
+import { useAuth } from "./services/AuthContext";
 
 type DishFormValues = {
   name: string;
@@ -23,6 +32,7 @@ type DishFormValues = {
   category: string;
   isAvailable: boolean;
   ingredients: string[];
+  stationId: string;
 };
 
 type DishFormField = keyof DishFormValues;
@@ -52,6 +62,10 @@ function validateDishForm(form: DishFormValues): DishFormErrors {
     errors.category = "Category cannot exceed 80 characters.";
   }
 
+  if (!form.stationId) {
+    errors.stationId = "Kitchen station is required.";
+  }
+
   if (form.description.length > 1000) {
     errors.description = "Description cannot exceed 1000 characters.";
   }
@@ -69,7 +83,7 @@ function mapApiFieldErrors(
   apiErrors: Record<string, string[]>,
 ): DishFormErrors {
   const mapped: DishFormErrors = {};
-  const fields: DishFormField[] = ["name", "price", "category", "description", "ingredients"];
+  const fields: DishFormField[] = ["name", "price", "category", "description", "ingredients", "stationId"];
 
   for (const [apiField, messages] of Object.entries(apiErrors)) {
     const pathSegments = apiField
@@ -93,11 +107,17 @@ const emptyForm: DishFormValues = {
   category: "",
   isAvailable: true,
   ingredients: [],
+  stationId: "",
 };
 
 const categories = ["Pasta", "Pizza", "Soups", "Salads", "Mains", "Desserts", "Drinks", "Starters"];
 
 function AdminDishesPage() {
+  const { account } = useAuth();
+  const accountRestaurantId = Number(account?.restaurantId);
+  const restaurantId = Number.isSafeInteger(accountRestaurantId) && accountRestaurantId > 0
+    ? accountRestaurantId
+    : getSelectedRestaurantId();
   const [dishes, setDishes] = useState<DishDetailsResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [chefView, setChefView] = useState(false);
@@ -113,6 +133,9 @@ function AdminDishesPage() {
   const [form, setForm] = useState<DishFormValues>(emptyForm);
   const [formOpen, setFormOpen] = useState(false);
   const [ingredientDraft, setIngredientDraft] = useState("");
+  const [stations, setStations] = useState<KitchenStationResponse[]>([]);
+  const [stationsLoading, setStationsLoading] = useState(true);
+  const [stationsError, setStationsError] = useState<string | null>(null);
   const [selectedImage, setSelectedImage] = useState<File | null>(null);
   const [savedDish, setSavedDish] = useState<DishDetailsResponse | null>(null);
   const [saveNotice, setSaveNotice] = useState<{
@@ -157,6 +180,44 @@ function AdminDishesPage() {
   useEffect(() => {
     void loadDishes();
   }, []);
+
+  useEffect(() => {
+    if (!restaurantId) {
+      setStations([]);
+      setStationsError("No restaurant is selected for this administrator session.");
+      setStationsLoading(false);
+      return;
+    }
+
+    let active = true;
+    setStationsLoading(true);
+    setStationsError(null);
+    void getKitchenStations(restaurantId)
+      .then((loadedStations) => {
+        if (active) {
+          setStations(loadedStations);
+        }
+      })
+      .catch((caughtError) => {
+        if (active) {
+          setStations([]);
+          setStationsError(
+            caughtError instanceof Error
+              ? caughtError.message
+              : "An unexpected error occurred while loading kitchen stations.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setStationsLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [restaurantId]);
 
   useMenuUpdates(() => {
     if (!chefView) {
@@ -221,6 +282,11 @@ function AdminDishesPage() {
     setFieldErrors({});
     try {
       const dish = await getDishDetails(id);
+      let stationId = "";
+      if (restaurantId) {
+        const assignment = await getDishKitchenStationAssignment(restaurantId, dish.id);
+        stationId = assignment ? String(assignment.kitchenStationId) : "";
+      }
       setEditingId(dish.id);
       setForm({
         name: dish.name,
@@ -229,6 +295,7 @@ function AdminDishesPage() {
         category: dish.category,
         isAvailable: dish.isAvailable,
         ingredients: dish.ingredients,
+        stationId,
       });
       setIngredientDraft("");
       setSelectedImage(null);
@@ -285,6 +352,18 @@ function AdminDishesPage() {
       return;
     }
 
+    const selectedStation = stations.find(
+      (station) => station.isActive && station.id === Number(form.stationId),
+    );
+    if (!selectedStation) {
+      setFieldErrors({
+        stationId: stationsLoading
+          ? "Kitchen stations are still loading. Please wait and try again."
+          : "Select an active kitchen station.",
+      });
+      return;
+    }
+
     setSaving(true);
     setFormError(null);
 
@@ -315,6 +394,31 @@ function AdminDishesPage() {
             ? `Dish saved, but the image could not be uploaded: ${caughtError.message}`
             : "Dish saved, but the image could not be uploaded.";
         }
+      }
+
+      if (!restaurantId) {
+        setEditingId(saved.id);
+        setSavedDish(saved);
+        setFormError("The dish was saved, but no restaurant is selected for assigning a kitchen station.");
+        setFieldErrors({ stationId: "Select a restaurant and kitchen station, then save again." });
+        return;
+      }
+
+      try {
+        await assignDishKitchenStation(
+          restaurantId,
+          saved.id,
+          Number(form.stationId),
+        );
+      } catch (caughtError) {
+        setEditingId(saved.id);
+        setSavedDish(saved);
+        setFormError(
+          caughtError instanceof Error
+            ? `Dish saved, but the kitchen station assignment failed: ${caughtError.message}`
+            : "Dish saved, but the kitchen station assignment failed.",
+        );
+        return;
       }
 
       setSavedDish(saved);
@@ -481,6 +585,34 @@ function AdminDishesPage() {
                       </label>
                     </div>
                   </div>
+                  <label className="admin-station-field">
+                    Kitchen station <span aria-hidden="true">*</span>
+                    <select
+                      required
+                      value={form.stationId}
+                      disabled={stationsLoading || stationsError !== null}
+                      aria-invalid={Boolean(fieldErrors.stationId)}
+                      aria-describedby={fieldErrors.stationId ? "dish-station-error" : stationsError ? "dish-stations-error" : undefined}
+                      onChange={(event) => updateForm("stationId", event.target.value)}
+                    >
+                      <option value="" disabled>
+                        {stationsLoading ? "Loading kitchen stations..." : "Select a kitchen station"}
+                      </option>
+                      {stations.filter((station) => station.isActive).map((station) => (
+                        <option key={station.id} value={String(station.id)}>
+                          {station.name}
+                        </option>
+                      ))}
+                    </select>
+                    {fieldErrors.stationId && (
+                      <span id="dish-station-error" className="admin-field-error">{fieldErrors.stationId}</span>
+                    )}
+                    {stationsError && (
+                      <span id="dish-stations-error" className="admin-field-error">
+                        Could not load kitchen stations: {stationsError}
+                      </span>
+                    )}
+                  </label>
                   <label>
                     Description
                     <textarea

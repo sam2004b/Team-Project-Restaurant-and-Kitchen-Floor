@@ -4080,6 +4080,12 @@ select:focus-visible {
   min-height: 68px;
 }
 
+.admin-dish-form-page .admin-station-field select:disabled {
+  cursor: wait;
+  background: #f2f1ed;
+  color: var(--text-muted);
+}
+
 .admin-dish-form-page .admin-form-row {
   gap: 12px;
 }
