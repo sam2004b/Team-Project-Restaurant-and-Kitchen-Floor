@@ -41,6 +41,8 @@ namespace Restaurant.Api.Data
 
         public DbSet<KitchenStation> KitchenStations => Set<KitchenStation>();
 
+        public DbSet<CookStationAssignment> CookStationAssignments => Set<CookStationAssignment>();
+
         public DbSet<DishKitchenStationAssignment> DishKitchenStationAssignments =>
             Set<DishKitchenStationAssignment>();
 
@@ -391,6 +393,23 @@ namespace Restaurant.Api.Data
                     .IsUnique().HasDatabaseName(KitchenStation.UniqueNameIndex);
                 entity.HasOne(s => s.Restaurant).WithMany()
                     .HasForeignKey(s => s.RestaurantId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<CookStationAssignment>(entity =>
+            {
+                entity.ToTable("cook_station_assignments");
+                entity.HasKey(a => new { a.RestaurantId, a.StaffMembershipId });
+                entity.HasOne(a => a.StaffMembership).WithMany()
+                    .HasForeignKey(a => new { a.RestaurantId, a.StaffMembershipId })
+                    .HasPrincipalKey(m => new { m.RestaurantId, m.Id })
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_cook_station_membership");
+                entity.HasOne(a => a.KitchenStation).WithMany()
+                    .HasForeignKey(a => new { a.RestaurantId, a.KitchenStationId })
+                    .HasPrincipalKey(s => new { s.RestaurantId, s.Id })
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_cook_station_station");
+                entity.HasIndex(a => new { a.RestaurantId, a.KitchenStationId });
             });
 
             modelBuilder.Entity<DishKitchenStationAssignment>(entity =>
