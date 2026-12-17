@@ -245,8 +245,10 @@ public sealed class OrderDraftPersistenceService
 
         var beforeSnapshot = reason is null ? null : await CaptureOrderSnapshotAsync(order, ct);
         var dish = await GetDishWithReadLockAsync(dishId, ct);
-        if (dish is null || !dish.IsAvailable)
-            return new(OrderWriteStatus.DishUnavailable, order.Id);
+        if (dish is null || !dish.IsAvailable ||
+            !await HasActiveStationAssignmentAsync(restaurantId, dishId, ct))
+            return new(OrderWriteStatus.DishUnavailable, order.Id,
+                Error: "Dish is unavailable or has no active kitchen station assigned for this restaurant.");
 
         // Serialized by the existing restaurant lock in PostgreSQL.
         // Gaps are allowed after deleting drafts: never renumber sent lines.
@@ -317,8 +319,10 @@ public sealed class OrderDraftPersistenceService
         var beforeSnapshot = reason is null ? null : await CaptureOrderSnapshotAsync(order, ct);
 
         var dish = await GetDishWithReadLockAsync(item.DishId, ct);
-        if (dish is null || !dish.IsAvailable)
-            return new(OrderWriteStatus.DishUnavailable, order.Id);
+        if (dish is null || !dish.IsAvailable ||
+            !await HasActiveStationAssignmentAsync(restaurantId, dish.Id, ct))
+            return new(OrderWriteStatus.DishUnavailable, order.Id,
+                Error: "Dish is unavailable or has no active kitchen station assigned for this restaurant.");
 
         item.Quantity = quantity;
         item.SpecialRequest = string.IsNullOrWhiteSpace(specialRequest)
@@ -513,8 +517,10 @@ public sealed class OrderDraftPersistenceService
         foreach (var dishId in pending.Select(i => i.DishId).Distinct().OrderBy(id => id))
         {
             var dish = await GetDishWithReadLockAsync(dishId, ct);
-            if (dish is null || !dish.IsAvailable)
-                return new(OrderWriteStatus.DishUnavailable, order.Id);
+            if (dish is null || !dish.IsAvailable ||
+                !await HasActiveStationAssignmentAsync(restaurantId, dishId, ct))
+                return new(OrderWriteStatus.DishUnavailable, order.Id,
+                    Error: "Dish is unavailable or has no active kitchen station assigned for this restaurant.");
         }
 
         var nextBatchSequence = (await _db.KitchenSubmissions.AsNoTracking()
@@ -590,6 +596,12 @@ public sealed class OrderDraftPersistenceService
 
         return order;
     }
+
+    private Task<bool> HasActiveStationAssignmentAsync(
+        int restaurantId, int dishId, CancellationToken ct) =>
+        _db.DishKitchenStationAssignments.AsNoTracking().AnyAsync(
+            a => a.RestaurantId == restaurantId && a.DishId == dishId &&
+                 a.KitchenStation.IsActive, ct);
 
     private async Task<Dish?> GetDishWithReadLockAsync(
         int dishId, CancellationToken ct)
