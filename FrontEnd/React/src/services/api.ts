@@ -639,8 +639,43 @@ export interface KitchenStationResponse {
     isActive: boolean;
 }
 
+export interface DishKitchenStationAssignmentResponse {
+    restaurantId: number;
+    dishId: number;
+    kitchenStationId: number;
+    stationName: string;
+}
+
 export function getKitchenStations(restaurantId: number): Promise<KitchenStationResponse[]> {
     return apiGet<KitchenStationResponse[]>(`/restaurants/${restaurantId}/stations`);
+}
+
+export async function getDishKitchenStationAssignment(
+    restaurantId: number,
+    dishId: number,
+): Promise<DishKitchenStationAssignmentResponse | null> {
+    try {
+        return await apiGet<DishKitchenStationAssignmentResponse>(
+            `/restaurants/${restaurantId}/dishes/${dishId}/station`,
+        );
+    } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+            return null;
+        }
+        throw error;
+    }
+}
+
+export function assignDishKitchenStation(
+    restaurantId: number,
+    dishId: number,
+    kitchenStationId: number,
+): Promise<DishKitchenStationAssignmentResponse> {
+    return apiSend<DishKitchenStationAssignmentResponse>(
+        `/restaurants/${restaurantId}/dishes/${dishId}/station`,
+        "PUT",
+        { kitchenStationId },
+    );
 }
 
 export function createKitchenStation(
