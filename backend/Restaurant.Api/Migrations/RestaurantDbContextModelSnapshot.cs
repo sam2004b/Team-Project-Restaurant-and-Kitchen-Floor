@@ -387,6 +387,17 @@ namespace Restaurant.Api.Migrations
                     b.ToTable("dish_ingredients", (string)null);
                 });
 
+            modelBuilder.Entity("Restaurant.Api.Models.DishKitchenStationAssignment", b =>
+                {
+                    b.Property<int>("RestaurantId").HasColumnType("integer");
+                    b.Property<int>("DishId").HasColumnType("integer");
+                    b.Property<int>("KitchenStationId").HasColumnType("integer");
+                    b.HasKey("RestaurantId", "DishId");
+                    b.HasIndex("RestaurantId", "KitchenStationId");
+                    b.HasIndex("DishId");
+                    b.ToTable("dish_kitchen_station_assignments", (string)null);
+                });
+
             modelBuilder.Entity("Restaurant.Api.Models.KitchenStation", b =>
                 {
                     b.Property<int>("Id")
@@ -1251,6 +1262,23 @@ namespace Restaurant.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Dish");
+                });
+
+            modelBuilder.Entity("Restaurant.Api.Models.DishKitchenStationAssignment", b =>
+                {
+                    b.HasOne("Restaurant.Api.Models.RestaurantAccount", "Restaurant")
+                        .WithMany().HasForeignKey("RestaurantId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("Restaurant.Api.Models.Dish", "Dish")
+                        .WithMany().HasForeignKey("DishId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("Restaurant.Api.Models.KitchenStation", "KitchenStation")
+                        .WithMany().HasForeignKey("RestaurantId", "KitchenStationId")
+                        .HasPrincipalKey("RestaurantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.Navigation("Restaurant");
+                    b.Navigation("Dish");
+                    b.Navigation("KitchenStation");
                 });
 
             modelBuilder.Entity("Restaurant.Api.Models.KitchenStation", b =>

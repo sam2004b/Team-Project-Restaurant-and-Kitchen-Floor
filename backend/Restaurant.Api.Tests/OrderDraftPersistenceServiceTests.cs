@@ -25,6 +25,7 @@ public sealed class OrderDraftPersistenceServiceTests
             .Options;
 
         await using var db = new RestaurantDbContext(options);
+
         var restaurant = new RestaurantAccount
         {
             Name = "Bistro 21",
@@ -64,15 +65,45 @@ public sealed class OrderDraftPersistenceServiceTests
 
         var carbonara = new Dish
         {
-            Name = "Carbonara", Price = 14.50m,
-            Category = "Pasta", IsAvailable = true
+            Name = "Carbonara",
+            Price = 14.50m,
+            Category = "Pasta",
+            IsAvailable = true
         };
         var soup = new Dish
         {
-            Name = "Soup", Price = 8m,
-            Category = "Soups", IsAvailable = true
+            Name = "Soup",
+            Price = 8m,
+            Category = "Soups",
+            IsAvailable = true
         };
         db.Dishes.AddRange(carbonara, soup);
+        await db.SaveChangesAsync();
+
+        // Create an active Hot station for this restaurant.
+        var hotStation = new KitchenStation
+        {
+            RestaurantId = restaurant.Id,
+            Name = "Hot",
+            IsActive = true
+        };
+        db.Set<KitchenStation>().Add(hotStation);
+        await db.SaveChangesAsync();
+
+        // Assign every test dish to the restaurant's active Hot station.
+        db.Set<DishKitchenStationAssignment>().AddRange(
+            new DishKitchenStationAssignment
+            {
+                RestaurantId = restaurant.Id,
+                DishId = carbonara.Id,
+                KitchenStationId = hotStation.Id
+            },
+            new DishKitchenStationAssignment
+            {
+                RestaurantId = restaurant.Id,
+                DishId = soup.Id,
+                KitchenStationId = hotStation.Id
+            });
         await db.SaveChangesAsync();
 
         db.TableStaffAssignments.Add(new TableStaffAssignment
@@ -83,8 +114,14 @@ public sealed class OrderDraftPersistenceServiceTests
         });
         await db.SaveChangesAsync();
 
-        return new(options, restaurant.Id, table.Id,
-            waiter.Id, anotherWaiter.Id, carbonara.Id, soup.Id);
+        return new Fixture(
+            options,
+            restaurant.Id,
+            table.Id,
+            waiter.Id,
+            anotherWaiter.Id,
+            carbonara.Id,
+            soup.Id);
     }
 
     [Fact]

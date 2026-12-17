@@ -19,14 +19,28 @@ public sealed class OrderComposerServiceTests
         var options = new DbContextOptionsBuilder<RestaurantDbContext>()
             .UseInMemoryDatabase("composer-" + Guid.NewGuid().ToString("N"))
             .Options;
+
         await using var db = new RestaurantDbContext(options);
-        var restaurant = new RestaurantAccount { Name = "Bistro 21", Address = "Street 1" };
-        var otherRestaurant = new RestaurantAccount { Name = "Cafe 8", Address = "Street 2" };
+
+        var restaurant = new RestaurantAccount
+        {
+            Name = "Bistro 21",
+            Address = "Street 1"
+        };
+
+        var otherRestaurant = new RestaurantAccount
+        {
+            Name = "Cafe 8",
+            Address = "Street 2"
+        };
+
         db.Restaurants.AddRange(restaurant, otherRestaurant);
+
         var ivan = new IdentityUser { UserName = "ivan" };
         var maria = new IdentityUser { UserName = "maria" };
         db.Users.AddRange(ivan, maria);
         await db.SaveChangesAsync();
+
         var waiter = new StaffMembership
         {
             RestaurantId = restaurant.Id,
@@ -34,6 +48,7 @@ public sealed class OrderComposerServiceTests
             Role = StaffRoleNames.Waiter,
             Status = MembershipStatus.Active
         };
+
         var secondWaiter = new StaffMembership
         {
             RestaurantId = restaurant.Id,
@@ -41,7 +56,9 @@ public sealed class OrderComposerServiceTests
             Role = StaffRoleNames.Waiter,
             Status = MembershipStatus.Active
         };
+
         db.StaffMemberships.AddRange(waiter, secondWaiter);
+
         var table = new DiningTable
         {
             RestaurantId = restaurant.Id,
@@ -49,22 +66,76 @@ public sealed class OrderComposerServiceTests
             SeatCount = 4,
             IsActive = true
         };
+
         db.DiningTables.Add(table);
+
         var soup = new Dish
         {
-            Name = "Soup", Price = 8.50m, Category = "Soups", IsAvailable = true
+            Name = "Soup",
+            Price = 8.50m,
+            Category = "Soups",
+            IsAvailable = true
         };
+
         db.Dishes.Add(soup);
         await db.SaveChangesAsync();
+
+        // Each restaurant has its own Hot station.
+        var restaurantHotStation = new KitchenStation
+        {
+            RestaurantId = restaurant.Id,
+            Name = "Hot",
+            IsActive = true
+        };
+
+        var otherRestaurantHotStation = new KitchenStation
+        {
+            RestaurantId = otherRestaurant.Id,
+            Name = "Hot",
+            IsActive = true
+        };
+
+        db.KitchenStations.AddRange(
+            restaurantHotStation,
+            otherRestaurantHotStation);
+
+        await db.SaveChangesAsync();
+
+        // Dish records are shared, so the restaurant-specific assignment
+        // associates this dish with the correct station for each restaurant.
+        db.Set<DishKitchenStationAssignment>().AddRange(
+            new DishKitchenStationAssignment
+            {
+                RestaurantId = restaurant.Id,
+                DishId = soup.Id,
+                KitchenStationId = restaurantHotStation.Id
+            },
+            new DishKitchenStationAssignment
+            {
+                RestaurantId = otherRestaurant.Id,
+                DishId = soup.Id,
+                KitchenStationId = otherRestaurantHotStation.Id
+            });
+
+        await db.SaveChangesAsync();
+
         db.TableStaffAssignments.Add(new TableStaffAssignment
         {
             RestaurantId = restaurant.Id,
             DiningTableId = table.Id,
             StaffMembershipId = waiter.Id
         });
+
         await db.SaveChangesAsync();
-        return new Fixture(options, restaurant.Id, otherRestaurant.Id,
-            table.Id, waiter.Id, secondWaiter.Id, soup.Id);
+
+        return new Fixture(
+            options,
+            restaurant.Id,
+            otherRestaurant.Id,
+            table.Id,
+            waiter.Id,
+            secondWaiter.Id,
+            soup.Id);
     }
 
     [Fact]
