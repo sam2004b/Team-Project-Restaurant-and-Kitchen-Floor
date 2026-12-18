@@ -98,6 +98,53 @@ public sealed class OrderDetailsQueryService
         )).ToList();
     }
 
+    // Chef endpoints use only these scoped methods. Existing restaurant-wide
+    // projections are retained for authorized waiter workflows and internal callers.
+    public async Task<List<OrderDetailsDto>> GetCookFeedAsync(
+        int restaurantId, int membershipId, CancellationToken ct = default)
+    {
+        var items = await _db.CookVisibleItems(restaurantId, membershipId)
+            .AsNoTracking().Include(i => i.Order)
+            .Where(i => i.Order.SentAtUtc != null).ToListAsync(ct);
+        return items.GroupBy(i => i.OrderId)
+            .Select(g => Project(g.First().Order, scopedItems: g))
+            .OrderBy(o => o.SentAtUtc).ThenBy(o => o.Id).ToList();
+    }
+
+    public async Task<OrderDetailsDto?> GetCookOrderAsync(
+        int restaurantId, int membershipId, int orderId, CancellationToken ct = default)
+    {
+        var items = await _db.CookVisibleItems(restaurantId, membershipId)
+            .AsNoTracking().Include(i => i.Order)
+            .Where(i => i.OrderId == orderId).ToListAsync(ct);
+        return items.Count == 0 ? null : Project(items[0].Order, scopedItems: items);
+    }
+
+    public async Task<List<KitchenSubmissionDto>> GetCookSubmissionsAsync(
+        int restaurantId, int membershipId, int? orderId = null, CancellationToken ct = default)
+    {
+        var items = await _db.CookVisibleItems(restaurantId, membershipId)
+            .AsNoTracking()
+            .Include(i => i.Order).ThenInclude(o => o.DiningTable)
+            .Include(i => i.KitchenSubmission)
+            .Where(i => i.KitchenSubmission!.RestaurantId == restaurantId
+                && (!orderId.HasValue || i.OrderId == orderId.Value))
+            .ToListAsync(ct);
+
+        var groups = items.GroupBy(i => i.KitchenSubmissionId!.Value);
+        var ordered = orderId.HasValue
+            ? groups.OrderBy(g => g.First().KitchenSubmission!.SequenceNumber).ThenBy(g => g.Key)
+            : groups.OrderBy(g => g.First().KitchenSubmission!.SentAtUtc).ThenBy(g => g.Key);
+        return ordered.Select(g =>
+        {
+            var first = g.First();
+            return new KitchenSubmissionDto(g.Key, first.OrderId, first.Order.DiningTableId,
+                first.KitchenSubmission!.SentAtUtc,
+                g.OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id).Select(ProjectItem).ToList(),
+                first.Order.SeatNumber, first.Order.DiningTable?.TableNumber, first.Order.OrderType);
+        }).ToList();
+    }
+
     public async Task<List<KitchenSubmissionDto>?> GetForWaiterSubmissionsAsync(
         int restaurantId, int membershipId, int orderId,
         CancellationToken ct = default)
@@ -117,7 +164,7 @@ public sealed class OrderDetailsQueryService
             i.ServiceStatus, i.ServedAtUtc);
 
     private static OrderDetailsDto Project(RestaurantOrder order,
-        bool submittedOnly = false) =>
+        bool submittedOnly = false, IEnumerable<RestaurantOrderItem>? scopedItems = null) =>
         new(
             order.Id,
             order.RestaurantId,
@@ -126,7 +173,7 @@ public sealed class OrderDetailsQueryService
             order.Status,
             order.CreatedAtUtc,
             order.SentAtUtc,
-            order.Items.Where(i => !submittedOnly || i.KitchenSubmissionId != null)
+            (scopedItems ?? order.Items).Where(i => !submittedOnly || i.KitchenSubmissionId != null)
                 .OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id)
                 .Select(ProjectItem).ToList(),
             order.PaidAtUtc,
