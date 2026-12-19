@@ -44,27 +44,27 @@ public sealed class KitchenOrdersController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct)
     {
-        var (restaurantId, error) = await GetAuthorizedRestaurantAsync(ct);
+        var (restaurantId, membershipId, error) = await GetAuthorizedCookAsync(ct);
         if (error is not null) return error;
-        return Ok(await _orders.GetKitchenFeedAsync(restaurantId, ct));
+        return Ok(await _orders.GetCookFeedAsync(restaurantId, membershipId, ct));
     }
 
     // Batch feed for kitchen UI: each batch contains only newly sent items.
     [HttpGet("submissions")]
     public async Task<IActionResult> Submissions(CancellationToken ct)
     {
-        var (restaurantId, error) = await GetAuthorizedRestaurantAsync(ct);
+        var (restaurantId, membershipId, error) = await GetAuthorizedCookAsync(ct);
         if (error is not null) return error;
-        return Ok(await _orders.GetKitchenSubmissionsAsync(restaurantId, ct: ct));
+        return Ok(await _orders.GetCookSubmissionsAsync(restaurantId, membershipId, ct: ct));
     }
 
     [HttpGet("{orderId:int}/submissions")]
     public async Task<IActionResult> OrderSubmissions(int orderId, CancellationToken ct)
     {
         if (orderId <= 0) return BadRequest(new { error = "Invalid order ID." });
-        var (restaurantId, error) = await GetAuthorizedRestaurantAsync(ct);
+        var (restaurantId, membershipId, error) = await GetAuthorizedCookAsync(ct);
         if (error is not null) return error;
-        return Ok(await _orders.GetKitchenSubmissionsAsync(restaurantId, orderId, ct));
+        return Ok(await _orders.GetCookSubmissionsAsync(restaurantId, membershipId, orderId, ct));
     }
 
     /// <summary>Advance one submitted dish line through its kitchen preparation states.</summary>
@@ -84,16 +84,20 @@ public sealed class KitchenOrdersController : ControllerBase
                 error = "Status must be Preparing or Ready. New is the initial status."
             });
 
-        var (restaurantId, error) = await GetAuthorizedRestaurantAsync(ct);
+        var (restaurantId, membershipId, error) = await GetAuthorizedCookAsync(ct);
         if (error is not null) return error;
 
-        // Only committed/submitted lines are visible to the kitchen and may advance.
-        var item = await _db.OrderItems
+        // Serialize with station assignment/deactivation and existing order mutations.
+        await using var tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        if (tx is not null && !await _access.LockRestaurantAsync(restaurantId, ct))
+            return NotFound();
+
+        // Apply exactly the same scope as the read endpoints. Foreign/draft/
+        // unassigned items never become writable just because their ID is known.
+        var item = await _db.CookVisibleItems(restaurantId, membershipId)
             .Include(i => i.Order)
-            .SingleOrDefaultAsync(i =>
-                i.Id == orderItemId &&
-                i.Order.RestaurantId == restaurantId &&
-                i.KitchenSubmissionId != null, ct);
+            .SingleOrDefaultAsync(i => i.Id == orderItemId, ct);
 
         if (item is null) return NotFound();
 
@@ -142,21 +146,30 @@ public sealed class KitchenOrdersController : ControllerBase
 
             if (assignedWaiterId.HasValue)
             {
-                bool alreadyNotified = await _db.WaiterNotifications.AnyAsync(n =>
-                    n.OrderItemId == item.Id &&
-                    n.WaiterStaffMembershipId == assignedWaiterId.Value, ct);
+                // Readiness is order-level: every submitted (active) line must
+                // be ready before a single waiter notification is persisted.
+                bool hasUnreadySubmittedItems = await _db.OrderItems.AnyAsync(i =>
+                    i.OrderId == item.OrderId &&
+                    i.KitchenSubmissionId != null &&
+                    i.PreparationStatus != DishPreparationStates.Ready, ct);
 
-                if (!alreadyNotified)
+                if (!hasUnreadySubmittedItems)
                 {
-                    _db.WaiterNotifications.Add(new WaiterNotification
+                    bool alreadyNotified = await _db.WaiterNotifications.AnyAsync(n =>
+                        n.OrderId == item.OrderId &&
+                        n.WaiterStaffMembershipId == assignedWaiterId.Value, ct);
+
+                    if (!alreadyNotified)
                     {
-                        RestaurantId = restaurantId,
-                        DiningTableId = item.Order.DiningTableId,
-                        OrderId = item.OrderId,
-                        OrderItemId = item.Id,
-                        WaiterStaffMembershipId = assignedWaiterId.Value,
-                        CreatedAtUtc = now
-                    });
+                        _db.WaiterNotifications.Add(new WaiterNotification
+                        {
+                            RestaurantId = restaurantId,
+                            DiningTableId = item.Order.DiningTableId,
+                            OrderId = item.OrderId,
+                            WaiterStaffMembershipId = assignedWaiterId.Value,
+                            CreatedAtUtc = now
+                        });
+                    }
                 }
             }
         }
@@ -170,15 +183,13 @@ public sealed class KitchenOrdersController : ControllerBase
 
         // Persist an immutable lifecycle event in the same SaveChanges call
         // as the preparation-state mutation.
-        if (!int.TryParse(User.FindFirstValue(StaffSessionClaims.MembershipId), out var actorId) || actorId <= 0)
-            return Unauthorized();
         _db.OrderHistoryEvents.Add(new OrderHistoryEvent
         {
             RestaurantId = restaurantId,
             DiningTableId = item.Order.DiningTableId,
             OrderId = item.OrderId,
             OrderItemId = item.Id,
-            ActorStaffMembershipId = actorId,
+            ActorStaffMembershipId = membershipId,
             EventType = OrderHistoryEventTypes.DishPreparationChanged,
             OccurredAtUtc = now,
             BeforeValueJson = JsonSerializer.Serialize(new { status = requestedStatus == "Ready" ? "Preparing" : "New" }),
@@ -186,6 +197,7 @@ public sealed class KitchenOrdersController : ControllerBase
         });
 
         await _db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         await _kitchenUpdates.NotifyKitchenChangedAsync(ct);
 
         return Ok(new
@@ -208,22 +220,33 @@ public sealed class KitchenOrdersController : ControllerBase
         if (orderId <= 0)
             return BadRequest(new { error = "Invalid order ID." });
 
-        var (restaurantId, error) = await GetAuthorizedRestaurantAsync(ct);
+        var (restaurantId, membershipId, error) = await GetAuthorizedCookAsync(ct);
         if (error is not null) return error;
-        var order = await _orders.GetKitchenOrderAsync(restaurantId, orderId, ct);
+        var order = await _orders.GetCookOrderAsync(restaurantId, membershipId, orderId, ct);
         return order is null ? NotFound() : Ok(order);
     }
 
-    private async Task<(int RestaurantId, IActionResult? Error)>
-        GetAuthorizedRestaurantAsync(CancellationToken ct)
+    private async Task<(int RestaurantId, int MembershipId, IActionResult? Error)>
+        GetAuthorizedCookAsync(CancellationToken ct)
     {
-        if (!int.TryParse(User.FindFirstValue(StaffSessionClaims.RestaurantId),
-                out int restaurantId) || restaurantId <= 0)
-            return (0, Unauthorized());
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (User.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(userId) ||
+            !int.TryParse(User.FindFirstValue(StaffSessionClaims.RestaurantId),
+                out int restaurantId) || restaurantId <= 0 ||
+            !int.TryParse(User.FindFirstValue(StaffSessionClaims.MembershipId),
+                out int membershipId) || membershipId <= 0)
+            return (0, 0, Unauthorized());
 
-        if (!await _access.CanChangeDishAvailabilityAsync(User, restaurantId, ct))
-            return (0, Forbid());
+        // Middleware validates the session and overwrites restaurant/membership
+        // claims. Verify the precise active chef membership, not another role
+        // or membership belonging to the same user.
+        if (!User.IsInRole(StaffRoleNames.Chef) ||
+            !await _db.StaffMemberships.AsNoTracking().AnyAsync(m =>
+                m.Id == membershipId && m.RestaurantId == restaurantId &&
+                m.UserId == userId && m.Role == StaffRoleNames.Chef &&
+                m.Status == MembershipStatus.Active, ct))
+            return (0, 0, Forbid());
 
-        return (restaurantId, null);
+        return (restaurantId, membershipId, null);
     }
 }

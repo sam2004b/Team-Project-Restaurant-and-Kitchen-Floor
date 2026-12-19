@@ -216,8 +216,14 @@ public sealed class WaiterNotificationAndServedStateTests
         var idx = notification.GetIndexes().Single(i =>
             i.GetDatabaseName() == "IX_waiter_notifications_unread_inbox");
         Assert.Contains("ReadAtUtc", idx.GetFilter()!);
-        Assert.Contains(notification.GetIndexes(), i =>
-            i.IsUnique && i.GetDatabaseName() == "UX_waiter_notifications_item_waiter");
+
+        // S5-US26-T01: one order-level notification per waiter, not one per dish.
+        var uniqueOrderWaiterIndex = Assert.Single(notification.GetIndexes(), i =>
+            i.IsUnique &&
+            i.GetDatabaseName() == "UX_waiter_notifications_order_waiter");
+        Assert.Equal(
+            new[] { "OrderId", "WaiterStaffMembershipId" },
+            uniqueOrderWaiterIndex.Properties.Select(p => p.Name).ToArray());
 
         var names = orderLine.GetCheckConstraints().Select(c => c.Name).ToHashSet();
         Assert.Contains("CK_order_items_service_status", names);

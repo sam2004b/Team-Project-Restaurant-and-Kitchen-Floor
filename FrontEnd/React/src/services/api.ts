@@ -632,6 +632,81 @@ export interface RestaurantSettingsResponse {
     updatedAtUtc: string;
 }
 
+export interface KitchenStationResponse {
+    id: number;
+    restaurantId: number;
+    name: string;
+    isActive: boolean;
+}
+
+export interface DishKitchenStationAssignmentResponse {
+    restaurantId: number;
+    dishId: number;
+    kitchenStationId: number;
+    stationName: string;
+}
+
+export function getKitchenStations(restaurantId: number): Promise<KitchenStationResponse[]> {
+    return apiGet<KitchenStationResponse[]>(`/restaurants/${restaurantId}/stations`);
+}
+
+export async function getDishKitchenStationAssignment(
+    restaurantId: number,
+    dishId: number,
+): Promise<DishKitchenStationAssignmentResponse | null> {
+    try {
+        return await apiGet<DishKitchenStationAssignmentResponse>(
+            `/restaurants/${restaurantId}/dishes/${dishId}/station`,
+        );
+    } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+            return null;
+        }
+        throw error;
+    }
+}
+
+export function assignDishKitchenStation(
+    restaurantId: number,
+    dishId: number,
+    kitchenStationId: number,
+): Promise<DishKitchenStationAssignmentResponse> {
+    return apiSend<DishKitchenStationAssignmentResponse>(
+        `/restaurants/${restaurantId}/dishes/${dishId}/station`,
+        "PUT",
+        { kitchenStationId },
+    );
+}
+
+export function createKitchenStation(
+    restaurantId: number,
+    name: string,
+): Promise<KitchenStationResponse> {
+    return apiSend<KitchenStationResponse>(`/restaurants/${restaurantId}/stations`, "POST", { name });
+}
+
+export function renameKitchenStation(
+    restaurantId: number,
+    stationId: number,
+    name: string,
+): Promise<KitchenStationResponse> {
+    return apiSend<KitchenStationResponse>(
+        `/restaurants/${restaurantId}/stations/${stationId}`,
+        "PUT",
+        { name },
+    );
+}
+
+export function deactivateKitchenStation(
+    restaurantId: number,
+    stationId: number,
+): Promise<KitchenStationResponse> {
+    return apiRequest<KitchenStationResponse>(
+        `/restaurants/${restaurantId}/stations/${stationId}/deactivate`,
+        { method: "PATCH" },
+    );
+}
+
 export interface StaffAssignmentResponse {
     id: number;
     staffMembershipId: number;
@@ -1160,6 +1235,36 @@ export interface BestSellingDishesResponse {
     dishes: RankedDishSalesResponse[];
 }
 
+export interface PreparationTimeReportItem {
+    orderItemId: number;
+    orderId: number;
+    dishId: number;
+    dishName: string;
+    tableNumber: number | null;
+    quantity: number;
+    preparationStatus: string;
+    preparationStartedAtUtc: string | null;
+    readyAtUtc: string | null;
+    createdAtUtc: string;
+    preparationDurationSeconds: number | null;
+    preparationMeasurementStatus: "NotStarted" | "InProgress" | "Completed" | "Invalid";
+    hasInconsistentTimestamps: boolean;
+    preparationValidationError: string | null;
+}
+
+export interface PreparationTimeReportResponse {
+    restaurantId: number;
+    fromUtc: string | null;
+    toUtc: string | null;
+    totalItems: number;
+    completedItems: number;
+    inProgressItems: number;
+    notStartedItems: number;
+    invalidItems: number;
+    averagePreparationDurationSeconds: number | null;
+    items: PreparationTimeReportItem[];
+}
+
 export interface AvailableReportResponse {
     key: string;
     name: string;
@@ -1194,6 +1299,13 @@ export function getSalesPerformance(fromDate: string, throughDate: string): Prom
 export function getBestSellingDishes(fromDate: string, throughDate: string): Promise<BestSellingDishesResponse> {
     const query = new URLSearchParams({ fromDate, throughDate });
     return apiRequest<BestSellingDishesResponse>(`/reports/best-selling-dishes?${query.toString()}`, {
+        cache: "no-store",
+    });
+}
+
+export function getPreparationTimeReport(fromUtc: string, toUtc: string): Promise<PreparationTimeReportResponse> {
+    const query = new URLSearchParams({ fromUtc, toUtc });
+    return apiRequest<PreparationTimeReportResponse>(`/reports/preparation-times?${query.toString()}`, {
         cache: "no-store",
     });
 }

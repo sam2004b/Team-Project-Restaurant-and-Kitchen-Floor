@@ -1,0 +1,252 @@
+.prep-time-page .admin-header {
+  align-items: flex-start;
+}
+
+.prep-time-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.prep-time-header-actions .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.prep-time-date-filter {
+  grid-template-columns: auto minmax(150px, 190px) auto minmax(150px, 190px) auto minmax(220px, 1fr);
+}
+
+.prep-time-date-filter .secondary-button {
+  min-height: 42px;
+}
+
+.prep-time-filters {
+  display: grid;
+  grid-template-columns: auto minmax(160px, 1fr) auto minmax(160px, 1fr) auto minmax(160px, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  border: 1px solid #e1e9e4;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.prep-time-filters label {
+  color: #3e5347;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.prep-time-filters select {
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid #cddcd3;
+  border-radius: 8px;
+  background: #fff;
+  color: #234431;
+}
+
+.prep-time-summary {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.prep-time-summary > div:last-child strong {
+  font-size: 24px;
+}
+
+.prep-time-comparisons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.prep-time-comparison,
+.prep-time-details {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid #e1e9e4;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 4px 20px rgba(18, 60, 39, 0.04);
+}
+
+.prep-time-comparison h3 {
+  margin: 0 0 14px;
+  color: #193e2d;
+  font-size: 17px;
+}
+
+.prep-time-table-scroll {
+  overflow-x: auto;
+}
+
+.prep-time-table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  color: #4c6256;
+  font-size: 13px;
+  text-align: left;
+}
+
+.prep-time-table-scroll th,
+.prep-time-table-scroll td {
+  padding: 11px 9px;
+  border-bottom: 1px solid #edf2ee;
+  vertical-align: middle;
+}
+
+.prep-time-table-scroll thead th {
+  color: #708177;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.prep-time-table-scroll tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.prep-time-table-scroll tbody th {
+  color: #234431;
+  font-weight: 700;
+}
+
+.prep-time-bar-track {
+  display: block;
+  width: 100%;
+  min-width: 46px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e9f0eb;
+}
+
+.prep-time-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #3b8061;
+}
+
+.prep-time-no-comparisons {
+  margin: 0;
+  padding: 16px 0 4px;
+  color: #708177;
+  font-size: 13px;
+}
+
+.prep-time-details {
+  margin-bottom: 14px;
+}
+
+.prep-time-details .daily-report-section-heading {
+  margin-bottom: 4px;
+}
+
+.prep-time-details td small,
+.prep-time-details th small,
+.prep-time-validation-error {
+  display: block;
+  margin-top: 5px;
+  color: #708177;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.prep-time-status {
+  display: inline-flex;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: #edf2ee;
+  color: #50675a;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.prep-time-status-completed {
+  background: #e3f5eb;
+  color: #247751;
+}
+
+.prep-time-status-inprogress {
+  background: #fff2d6;
+  color: #815b16;
+}
+
+.prep-time-status-invalid {
+  background: #fff0ed;
+  color: #973f34;
+}
+
+.prep-time-validation-error {
+  max-width: 250px;
+  color: #973f34;
+}
+
+.prep-time-empty {
+  margin-bottom: 16px;
+}
+
+@media (max-width: 1100px) {
+  .prep-time-comparisons {
+    grid-template-columns: 1fr;
+  }
+
+  .prep-time-comparison {
+    overflow: hidden;
+  }
+
+  .prep-time-date-filter {
+    grid-template-columns: auto minmax(140px, 1fr) auto minmax(140px, 1fr);
+  }
+
+  .prep-time-date-filter .secondary-button {
+    grid-column: 2;
+  }
+
+  .prep-time-date-filter > span {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .prep-time-page {
+    padding: 22px 16px 42px;
+  }
+
+  .prep-time-header-actions {
+    width: 100%;
+  }
+
+  .prep-time-date-filter,
+  .prep-time-filters {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+
+  .prep-time-date-filter .secondary-button,
+  .prep-time-date-filter > span {
+    grid-column: auto;
+  }
+
+  .prep-time-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .prep-time-summary > div {
+    min-height: 96px;
+    padding: 14px;
+  }
+
+  .prep-time-details {
+    padding: 15px;
+  }
+}

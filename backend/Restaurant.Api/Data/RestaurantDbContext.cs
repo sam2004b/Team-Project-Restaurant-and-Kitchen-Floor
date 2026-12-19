@@ -39,6 +39,13 @@ namespace Restaurant.Api.Data
 
         public DbSet<Reservation> Reservations => Set<Reservation>();
 
+        public DbSet<KitchenStation> KitchenStations => Set<KitchenStation>();
+
+        public DbSet<CookStationAssignment> CookStationAssignments => Set<CookStationAssignment>();
+
+        public DbSet<DishKitchenStationAssignment> DishKitchenStationAssignments =>
+            Set<DishKitchenStationAssignment>();
+
         public DbSet<DiningTable> DiningTables =>
             Set<DiningTable>();
 
@@ -367,6 +374,57 @@ namespace Restaurant.Api.Data
                     .HasForeignKey<RestaurantSettings>(
                         s => s.RestaurantId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<KitchenStation>(entity =>
+            {
+                entity.ToTable("kitchen_stations", table =>
+                    table.HasCheckConstraint("CK_kitchen_stations_name_not_blank",
+                        "length(btrim(\"Name\")) > 0"));
+
+                entity.HasKey(s => s.Id);
+                // Future dish/assignment FKs must include RestaurantId and use Restrict.
+                entity.HasAlternateKey(s => new { s.RestaurantId, s.Id });
+                entity.Property(s => s.Name).IsRequired().HasMaxLength(KitchenStation.MaxNameLength);
+                entity.Property(s => s.NormalizedName).IsRequired()
+                    .HasMaxLength(KitchenStation.MaxNameLength)
+                    .HasComputedColumnSql("upper(btrim(\"Name\"))", stored: true);
+                entity.HasIndex(s => new { s.RestaurantId, s.NormalizedName })
+                    .IsUnique().HasDatabaseName(KitchenStation.UniqueNameIndex);
+                entity.HasOne(s => s.Restaurant).WithMany()
+                    .HasForeignKey(s => s.RestaurantId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<CookStationAssignment>(entity =>
+            {
+                entity.ToTable("cook_station_assignments");
+                entity.HasKey(a => new { a.RestaurantId, a.StaffMembershipId });
+                entity.HasOne(a => a.StaffMembership).WithMany()
+                    .HasForeignKey(a => new { a.RestaurantId, a.StaffMembershipId })
+                    .HasPrincipalKey(m => new { m.RestaurantId, m.Id })
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_cook_station_membership");
+                entity.HasOne(a => a.KitchenStation).WithMany()
+                    .HasForeignKey(a => new { a.RestaurantId, a.KitchenStationId })
+                    .HasPrincipalKey(s => new { s.RestaurantId, s.Id })
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("FK_cook_station_station");
+                entity.HasIndex(a => new { a.RestaurantId, a.KitchenStationId });
+            });
+
+            modelBuilder.Entity<DishKitchenStationAssignment>(entity =>
+            {
+                entity.ToTable("dish_kitchen_station_assignments");
+                entity.HasKey(a => new { a.RestaurantId, a.DishId });
+                entity.HasOne(a => a.Restaurant).WithMany()
+                    .HasForeignKey(a => a.RestaurantId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(a => a.Dish).WithMany()
+                    .HasForeignKey(a => a.DishId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(a => a.KitchenStation).WithMany()
+                    .HasForeignKey(a => new { a.RestaurantId, a.KitchenStationId })
+                    .HasPrincipalKey(s => new { s.RestaurantId, s.Id })
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(a => new { a.RestaurantId, a.KitchenStationId });
             });
 
             modelBuilder.Entity<DiningTable>(entity =>
@@ -956,7 +1014,7 @@ namespace Restaurant.Api.Data
                     })
                     .OnDelete(DeleteBehavior.Restrict);
 
-                // Every notification references a dish belonging to THAT order.
+                // Optional legacy item reference. New notifications are order-level.
                 entity.HasOne(n => n.OrderItem)
                     .WithMany()
                     .HasForeignKey(n => new { n.OrderId, n.OrderItemId })
@@ -976,9 +1034,9 @@ namespace Restaurant.Api.Data
 
                 // Repeated readiness updates must not create duplicates.
                 // Reassignment may create one new entry for another waiter.
-                entity.HasIndex(n => new { n.OrderItemId, n.WaiterStaffMembershipId })
+                entity.HasIndex(n => new { n.OrderId, n.WaiterStaffMembershipId })
                     .IsUnique()
-                    .HasDatabaseName("UX_waiter_notifications_item_waiter");
+                    .HasDatabaseName("UX_waiter_notifications_order_waiter");
 
                 // Fast tenant-scoped unread inbox; historic/read rows remain
                 // available through the existing key FKs.

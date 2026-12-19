@@ -387,6 +387,67 @@ namespace Restaurant.Api.Migrations
                     b.ToTable("dish_ingredients", (string)null);
                 });
 
+            modelBuilder.Entity("Restaurant.Api.Models.CookStationAssignment", b =>
+                {
+                    b.Property<int>("RestaurantId").HasColumnType("integer");
+                    b.Property<int>("StaffMembershipId").HasColumnType("integer");
+                    b.Property<int>("KitchenStationId").HasColumnType("integer");
+                    b.HasKey("RestaurantId", "StaffMembershipId");
+                    b.HasIndex("RestaurantId", "KitchenStationId");
+                    b.ToTable("cook_station_assignments", (string)null);
+                });
+
+            modelBuilder.Entity("Restaurant.Api.Models.DishKitchenStationAssignment", b =>
+                {
+                    b.Property<int>("RestaurantId").HasColumnType("integer");
+                    b.Property<int>("DishId").HasColumnType("integer");
+                    b.Property<int>("KitchenStationId").HasColumnType("integer");
+                    b.HasKey("RestaurantId", "DishId");
+                    b.HasIndex("RestaurantId", "KitchenStationId");
+                    b.HasIndex("DishId");
+                    b.ToTable("dish_kitchen_station_assignments", (string)null);
+                });
+
+            modelBuilder.Entity("Restaurant.Api.Models.KitchenStation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasComputedColumnSql("upper(btrim(\"Name\"))", true);
+
+                    b.Property<int>("RestaurantId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("RestaurantId", "Id");
+
+                    b.HasIndex("RestaurantId", "NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("UX_kitchen_stations_restaurant_name");
+
+                    b.ToTable("kitchen_stations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_kitchen_stations_name_not_blank", "length(btrim(\"Name\")) > 0");
+                        });
+                });
+
             modelBuilder.Entity("Restaurant.Api.Models.KitchenSubmission", b =>
                 {
                     b.Property<int>("Id")
@@ -1096,7 +1157,7 @@ namespace Restaurant.Api.Migrations
                     b.Property<int>("OrderId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("OrderItemId")
+                    b.Property<int?>("OrderItemId")
                         .HasColumnType("integer");
 
                     b.Property<DateTime?>("ReadAtUtc")
@@ -1112,9 +1173,9 @@ namespace Restaurant.Api.Migrations
 
                     b.HasIndex("OrderId", "OrderItemId");
 
-                    b.HasIndex("OrderItemId", "WaiterStaffMembershipId")
+                    b.HasIndex("OrderId", "WaiterStaffMembershipId")
                         .IsUnique()
-                        .HasDatabaseName("UX_waiter_notifications_item_waiter");
+                        .HasDatabaseName("UX_waiter_notifications_order_waiter");
 
                     b.HasIndex("RestaurantId", "OrderId");
 
@@ -1211,6 +1272,50 @@ namespace Restaurant.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Dish");
+                });
+
+            modelBuilder.Entity("Restaurant.Api.Models.CookStationAssignment", b =>
+                {
+                    b.HasOne("Restaurant.Api.Models.StaffMembership", "StaffMembership")
+                        .WithMany().HasForeignKey("RestaurantId", "StaffMembershipId")
+                        .HasPrincipalKey("RestaurantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired()
+                        .HasConstraintName("FK_cook_station_membership");
+                    b.HasOne("Restaurant.Api.Models.KitchenStation", "KitchenStation")
+                        .WithMany().HasForeignKey("RestaurantId", "KitchenStationId")
+                        .HasPrincipalKey("RestaurantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired()
+                        .HasConstraintName("FK_cook_station_station");
+                    b.Navigation("StaffMembership");
+                    b.Navigation("KitchenStation");
+                });
+
+            modelBuilder.Entity("Restaurant.Api.Models.DishKitchenStationAssignment", b =>
+                {
+                    b.HasOne("Restaurant.Api.Models.RestaurantAccount", "Restaurant")
+                        .WithMany().HasForeignKey("RestaurantId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("Restaurant.Api.Models.Dish", "Dish")
+                        .WithMany().HasForeignKey("DishId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("Restaurant.Api.Models.KitchenStation", "KitchenStation")
+                        .WithMany().HasForeignKey("RestaurantId", "KitchenStationId")
+                        .HasPrincipalKey("RestaurantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.Navigation("Restaurant");
+                    b.Navigation("Dish");
+                    b.Navigation("KitchenStation");
+                });
+
+            modelBuilder.Entity("Restaurant.Api.Models.KitchenStation", b =>
+                {
+                    b.HasOne("Restaurant.Api.Models.RestaurantAccount", "Restaurant")
+                        .WithMany()
+                        .HasForeignKey("RestaurantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Restaurant");
                 });
 
             modelBuilder.Entity("Restaurant.Api.Models.KitchenSubmission", b =>

@@ -528,8 +528,25 @@ function StaffDirectory({
   onSaveRole: (member: StaffMemberResponse) => void;
   onToggleStatus: (member: StaffMemberResponse) => void;
 }) {
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [pendingDeactivation, setPendingDeactivation] = useState<StaffMemberResponse | null>(null);
+
+  const activeCount = members.filter((member) => getMembershipStatus(member.status) === "Active").length;
+  const filteredMembers = members.filter((member) => {
+    const status = getMembershipStatus(member.status);
+    const query = search.trim().toLowerCase();
+    const matchesQuery = !query ||
+      member.userName.toLowerCase().includes(query) ||
+      (member.email ?? "").toLowerCase().includes(query);
+    return matchesQuery &&
+      (roleFilter === "All" || member.role === roleFilter) &&
+      (statusFilter === "All" || status === statusFilter);
+  });
+
   return (
-    <section className="staff-card" aria-labelledby="staff-directory-title">
+    <section className="staff-card staff-directory-card" aria-labelledby="staff-directory-title">
       <div className="staff-card-heading">
         <div>
           <p className="eyebrow">RESTAURANT #{restaurantId}</p>
@@ -540,11 +557,46 @@ function StaffDirectory({
         </button>
       </div>
 
+      <div className="staff-directory-summary" aria-label="Staff summary">
+        <div><strong>{members.length}</strong><span>Total staff</span></div>
+        <div><strong>{activeCount}</strong><span>Active</span></div>
+        <div><strong>{members.length - activeCount}</strong><span>Inactive</span></div>
+      </div>
+
+      <div className="staff-directory-filters">
+        <label className="staff-search">
+          Search staff
+          <input
+            type="search"
+            value={search}
+            placeholder="Name or email"
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
+        <label>
+          Role
+          <select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
+            <option value="All">All roles</option>
+            {staffRoles.map((role) => <option key={role} value={role}>{role}</option>)}
+          </select>
+        </label>
+        <label>
+          Status
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+            <option value="All">All statuses</option>
+            <option value="Active">Active</option>
+            <option value="Revoked">Inactive</option>
+          </select>
+        </label>
+      </div>
+
       {notice && <p className={`staff-notice ${notice.type}`} role={notice.type === "error" ? "alert" : "status"}>{notice.message}</p>}
       {loading ? (
         <p className="staff-empty" role="status">Loading current memberships...</p>
       ) : members.length === 0 ? (
         <p className="staff-empty" role="status">No staff memberships were returned for this restaurant.</p>
+      ) : filteredMembers.length === 0 ? (
+        <p className="staff-empty" role="status">No staff match these filters. Clear a filter to show more results.</p>
       ) : (
         <div className="staff-table-wrap">
           <table className="staff-table">
@@ -557,15 +609,22 @@ function StaffDirectory({
               </tr>
             </thead>
             <tbody>
-              {members.map((member) => {
+              {filteredMembers.map((member) => {
                 const status = getMembershipStatus(member.status);
                 const selectedRole = drafts[member.id] ?? member.role;
                 const busy = busyMemberId === member.id;
                 return (
                   <tr key={member.id}>
                     <td>
-                      <strong>{member.userName}</strong>
-                      <small>{member.email || member.userId}</small>
+                      <div className="staff-member">
+                        <span className="staff-member-avatar" aria-hidden="true">
+                          {member.userName.slice(0, 2).toUpperCase()}
+                        </span>
+                        <span>
+                          <strong>{member.userName}</strong>
+                          <small>{member.email || member.userId}</small>
+                        </span>
+                      </div>
                     </td>
                     <td>
                       <div className="staff-role-control">
@@ -591,9 +650,11 @@ function StaffDirectory({
                     <td>
                       <button
                         type="button"
-                        className="staff-text-button"
+                        className={`staff-member-action${status === "Active" ? " revoke" : ""}`}
                         disabled={loading || busy}
-                        onClick={() => onToggleStatus(member)}
+                        onClick={() => status === "Active"
+                          ? setPendingDeactivation(member)
+                          : onToggleStatus(member)}
                       >
                         {busy ? "Saving..." : status === "Active" ? "Revoke access" : "Reactivate"}
                       </button>
@@ -603,6 +664,25 @@ function StaffDirectory({
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {pendingDeactivation && (
+        <div className="staff-modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setPendingDeactivation(null);
+        }}>
+          <div className="staff-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="staff-revoke-title">
+            <p className="eyebrow">REMOVE ACCESS</p>
+            <h2 id="staff-revoke-title">Revoke {pendingDeactivation.userName}&apos;s access?</h2>
+            <p>This employee will no longer be able to use their staff workspace. Their account can be reactivated later.</p>
+            <div className="staff-confirm-actions">
+              <button type="button" className="secondary-button" onClick={() => setPendingDeactivation(null)}>Cancel</button>
+              <button type="button" className="staff-danger-button" onClick={() => {
+                onToggleStatus(pendingDeactivation);
+                setPendingDeactivation(null);
+              }}>Revoke access</button>
+            </div>
+          </div>
         </div>
       )}
     </section>
@@ -947,9 +1027,12 @@ function StaffManagementPage() {
         <header className="admin-header">
           <div>
             <p className="eyebrow">ADMIN / STAFF AND ACCESS</p>
-            <h1>Accounts and roles</h1>
-            <p className="subtitle">Manage sign-in, invitations, and restaurant staff permissions.</p>
+            <h1>Staff &amp; access</h1>
+            <p className="subtitle">Manage employees, roles, invitations, and restaurant permissions.</p>
           </div>
+          {restaurantId && (
+            <a className="primary-button staff-header-action" href="#invite-title">+ Invite employee</a>
+          )}
         </header>
 
         <AccountPanel

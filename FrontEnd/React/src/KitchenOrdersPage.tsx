@@ -85,6 +85,7 @@ function elapsedLabel(value: string, now: number): string {
 
 function KitchenOrdersPage() {
   const [authorized, setAuthorized] = useState<boolean | null>(null);
+  const [chefName, setChefName] = useState("Kitchen team");
   const [orders, setOrders] = useState<KitchenSubmissionResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -129,6 +130,7 @@ function KitchenOrdersPage() {
         return;
       }
       setAuthorized(true);
+      setChefName(account.userName?.trim() || "Kitchen team");
     }).catch((caughtError: unknown) => {
       if (active) {
         setAuthorized(false);
@@ -228,7 +230,7 @@ function KitchenOrdersPage() {
         <div>
           <p className="eyebrow">KITCHEN / LIVE SERVICE</p>
           <h1>Kitchen orders</h1>
-          <p className="subtitle">Dine-in tables and takeaway orders, with every dish tracked from new to ready.</p>
+          <p className="subtitle">Welcome back, {chefName}. Track your station items from new to ready.</p>
         </div>
         <div className="workspace-session-actions">
           <button type="button" className="secondary-button" disabled={refreshing || !authorized} onClick={() => void refresh(true)}>
@@ -276,7 +278,7 @@ function KitchenOrdersPage() {
       {authorized && (
         <div className="chef-map-toolbar">
           <span className="chef-live-indicator"><span aria-hidden="true" /> Live updates every 5s{lastUpdatedAt ? ` · Last sync ${timeLabel(new Date(lastUpdatedAt).toISOString())}` : ""}</span>
-          <span className="chef-table-source">Table numbers synced from settings; takeaways use no table</span>
+          <span className="chef-table-source">My station · Live submitted items</span>
         </div>
       )}
 
