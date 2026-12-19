@@ -47,17 +47,17 @@ public sealed class WaiterNotificationsController : ControllerBase
             {
                 n.Id,
                 n.OrderId,
-                n.OrderItemId,
                 n.CreatedAtUtc,
                 isRead = n.ReadAtUtc != null,
                 readAtUtc = n.ReadAtUtc,
-                dishName = n.OrderItem.DishNameSnapshot,
-                quantity = n.OrderItem.Quantity,
                 tableNumber = n.Order.DiningTable == null ? (int?)null : n.Order.DiningTable.TableNumber,
                 orderType = n.Order.OrderType,
                 n.DiningTableId,
-                preparationStatus = n.OrderItem.PreparationStatus,
-                serviceStatus = n.OrderItem.ServiceStatus
+                readyItemCount = n.Order.Items.Count(i =>
+                    i.KitchenSubmissionId != null &&
+                    i.PreparationStatus == DishPreparationStates.Ready),
+                totalSubmittedItemCount = n.Order.Items.Count(i =>
+                    i.KitchenSubmissionId != null)
             })
             .ToListAsync(ct);
 
