@@ -1235,6 +1235,36 @@ export interface BestSellingDishesResponse {
     dishes: RankedDishSalesResponse[];
 }
 
+export interface PreparationTimeReportItem {
+    orderItemId: number;
+    orderId: number;
+    dishId: number;
+    dishName: string;
+    tableNumber: number | null;
+    quantity: number;
+    preparationStatus: string;
+    preparationStartedAtUtc: string | null;
+    readyAtUtc: string | null;
+    createdAtUtc: string;
+    preparationDurationSeconds: number | null;
+    preparationMeasurementStatus: "NotStarted" | "InProgress" | "Completed" | "Invalid";
+    hasInconsistentTimestamps: boolean;
+    preparationValidationError: string | null;
+}
+
+export interface PreparationTimeReportResponse {
+    restaurantId: number;
+    fromUtc: string | null;
+    toUtc: string | null;
+    totalItems: number;
+    completedItems: number;
+    inProgressItems: number;
+    notStartedItems: number;
+    invalidItems: number;
+    averagePreparationDurationSeconds: number | null;
+    items: PreparationTimeReportItem[];
+}
+
 export interface AvailableReportResponse {
     key: string;
     name: string;
@@ -1269,6 +1299,13 @@ export function getSalesPerformance(fromDate: string, throughDate: string): Prom
 export function getBestSellingDishes(fromDate: string, throughDate: string): Promise<BestSellingDishesResponse> {
     const query = new URLSearchParams({ fromDate, throughDate });
     return apiRequest<BestSellingDishesResponse>(`/reports/best-selling-dishes?${query.toString()}`, {
+        cache: "no-store",
+    });
+}
+
+export function getPreparationTimeReport(fromUtc: string, toUtc: string): Promise<PreparationTimeReportResponse> {
+    const query = new URLSearchParams({ fromUtc, toUtc });
+    return apiRequest<PreparationTimeReportResponse>(`/reports/preparation-times?${query.toString()}`, {
         cache: "no-store",
     });
 }

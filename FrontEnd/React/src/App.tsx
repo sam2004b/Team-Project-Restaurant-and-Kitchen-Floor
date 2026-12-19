@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import AdminDishesPage from "./AdminDishesPage";
 import AdminOrderHistoryPage from "./AdminOrderHistoryPage";
 import DailyReportsPage from "./DailyReportsPage";
+import PreparationTimeReportsPage from "./PreparationTimeReportsPage";
 import SalesReportsPage from "./SalesReportsPage";
 import { AcceptInvitationPage, StaffLoginPage, StaffManagementPage } from "./StaffAccessPage";
 import { WaiterTablesPage } from "./RestaurantConfigurationPanel";
@@ -400,6 +401,7 @@ function StaffWorkspaceLayout() {
         ...(["Administrator", "PlatformAdmin"].includes(role) ? [
           { label: "Reports", path: "/admin/reports" },
           { label: "Daily reports", path: "/admin/daily-reports" },
+          ...(role === "Administrator" ? [{ label: "Preparation time", path: "/admin/preparation-times" }] : []),
           { label: "Order history", path: "/admin/order-history" },
           { label: "History by waiter", path: "/admin/waiter-order-history" },
         ] : []),
@@ -518,6 +520,7 @@ function App() {
         <Route path="/admin/order-history" element={protect(["Administrator", "PlatformAdmin"], <AdminOrderHistoryPage />)} />
         <Route path="/admin/stations" element={protect(["Administrator"], <KitchenStationsPage />)} />
         <Route path="/admin/daily-reports" element={protect(["Administrator", "PlatformAdmin"], <DailyReportsPage />)} />
+        <Route path="/admin/preparation-times" element={protect(["Administrator"], <PreparationTimeReportsPage />)} />
         <Route path="/admin/reports" element={protect(["Administrator", "PlatformAdmin"], <SalesReportsPage />)} />
         <Route path="/admin/waiter-order-history" element={protect(["Administrator", "PlatformAdmin"], <AdminOrderHistoryPage />)} />
         <Route path="/admin" element={<Navigate to="/admin/order-history" replace />} />
