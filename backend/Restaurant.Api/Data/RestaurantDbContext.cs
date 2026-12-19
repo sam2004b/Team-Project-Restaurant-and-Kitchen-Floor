@@ -1014,7 +1014,7 @@ namespace Restaurant.Api.Data
                     })
                     .OnDelete(DeleteBehavior.Restrict);
 
-                // Every notification references a dish belonging to THAT order.
+                // Optional legacy item reference. New notifications are order-level.
                 entity.HasOne(n => n.OrderItem)
                     .WithMany()
                     .HasForeignKey(n => new { n.OrderId, n.OrderItemId })
@@ -1034,9 +1034,9 @@ namespace Restaurant.Api.Data
 
                 // Repeated readiness updates must not create duplicates.
                 // Reassignment may create one new entry for another waiter.
-                entity.HasIndex(n => new { n.OrderItemId, n.WaiterStaffMembershipId })
+                entity.HasIndex(n => new { n.OrderId, n.WaiterStaffMembershipId })
                     .IsUnique()
-                    .HasDatabaseName("UX_waiter_notifications_item_waiter");
+                    .HasDatabaseName("UX_waiter_notifications_order_waiter");
 
                 // Fast tenant-scoped unread inbox; historic/read rows remain
                 // available through the existing key FKs.

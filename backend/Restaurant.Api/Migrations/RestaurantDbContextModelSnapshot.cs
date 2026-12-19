@@ -1157,7 +1157,7 @@ namespace Restaurant.Api.Migrations
                     b.Property<int>("OrderId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("OrderItemId")
+                    b.Property<int?>("OrderItemId")
                         .HasColumnType("integer");
 
                     b.Property<DateTime?>("ReadAtUtc")
@@ -1173,9 +1173,9 @@ namespace Restaurant.Api.Migrations
 
                     b.HasIndex("OrderId", "OrderItemId");
 
-                    b.HasIndex("OrderItemId", "WaiterStaffMembershipId")
+                    b.HasIndex("OrderId", "WaiterStaffMembershipId")
                         .IsUnique()
-                        .HasDatabaseName("UX_waiter_notifications_item_waiter");
+                        .HasDatabaseName("UX_waiter_notifications_order_waiter");
 
                     b.HasIndex("RestaurantId", "OrderId");
 

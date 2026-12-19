@@ -146,21 +146,30 @@ public sealed class KitchenOrdersController : ControllerBase
 
             if (assignedWaiterId.HasValue)
             {
-                bool alreadyNotified = await _db.WaiterNotifications.AnyAsync(n =>
-                    n.OrderItemId == item.Id &&
-                    n.WaiterStaffMembershipId == assignedWaiterId.Value, ct);
+                // Readiness is order-level: every submitted (active) line must
+                // be ready before a single waiter notification is persisted.
+                bool hasUnreadySubmittedItems = await _db.OrderItems.AnyAsync(i =>
+                    i.OrderId == item.OrderId &&
+                    i.KitchenSubmissionId != null &&
+                    i.PreparationStatus != DishPreparationStates.Ready, ct);
 
-                if (!alreadyNotified)
+                if (!hasUnreadySubmittedItems)
                 {
-                    _db.WaiterNotifications.Add(new WaiterNotification
+                    bool alreadyNotified = await _db.WaiterNotifications.AnyAsync(n =>
+                        n.OrderId == item.OrderId &&
+                        n.WaiterStaffMembershipId == assignedWaiterId.Value, ct);
+
+                    if (!alreadyNotified)
                     {
-                        RestaurantId = restaurantId,
-                        DiningTableId = item.Order.DiningTableId,
-                        OrderId = item.OrderId,
-                        OrderItemId = item.Id,
-                        WaiterStaffMembershipId = assignedWaiterId.Value,
-                        CreatedAtUtc = now
-                    });
+                        _db.WaiterNotifications.Add(new WaiterNotification
+                        {
+                            RestaurantId = restaurantId,
+                            DiningTableId = item.Order.DiningTableId,
+                            OrderId = item.OrderId,
+                            WaiterStaffMembershipId = assignedWaiterId.Value,
+                            CreatedAtUtc = now
+                        });
+                    }
                 }
             }
         }
