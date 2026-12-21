@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
 namespace Restaurant.Api.Models
 {
@@ -17,6 +17,13 @@ namespace Restaurant.Api.Models
         public bool IsAvailable { get; set; } = true;
 
         public string? ImageUrl { get; set; }
+
+        // Optional restaurant lunch-pricing rule. Times are restaurant-local.
+        public decimal? LunchPrice { get; set; }
+        public TimeOnly? LunchStartTime { get; set; }
+        public TimeOnly? LunchEndTime { get; set; }
+        // ISO weekday numbers: Monday=1 through Sunday=7.
+        public int[]? LunchDays { get; set; }
 
         public ICollection<DishIngredient> Ingredients { get; set; }
             = new List<DishIngredient>();

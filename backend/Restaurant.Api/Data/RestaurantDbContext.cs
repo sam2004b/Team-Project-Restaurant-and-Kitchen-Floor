@@ -90,6 +90,19 @@ namespace Restaurant.Api.Data
                     table.HasCheckConstraint(
                         "CK_dishes_name_not_blank",
                         "length(btrim(\"Name\")) > 0");
+                    table.HasCheckConstraint(
+                        "CK_dishes_lunch_price_positive",
+                        "\"LunchPrice\" IS NULL OR \"LunchPrice\" > 0");
+
+                    table.HasCheckConstraint(
+                        "CK_dishes_lunch_rule_consistent",
+                        "(\"LunchPrice\" IS NULL AND \"LunchStartTime\" IS NULL " +
+                        "AND \"LunchEndTime\" IS NULL AND \"LunchDays\" IS NULL) OR " +
+                        "(\"LunchPrice\" IS NOT NULL AND \"LunchStartTime\" IS NOT NULL " +
+                        "AND \"LunchEndTime\" IS NOT NULL AND \"LunchDays\" IS NOT NULL " +
+                        "AND \"LunchEndTime\" > \"LunchStartTime\" " +
+                        "AND cardinality(\"LunchDays\") BETWEEN 1 AND 7 " +
+                        "AND \"LunchDays\" <@ ARRAY[1,2,3,4,5,6,7])");
                 });
 
                 entity.HasKey(d => d.Id);
@@ -109,6 +122,10 @@ namespace Restaurant.Api.Data
 
                 entity.Property(d => d.ImageUrl)
                     .HasMaxLength(500);
+
+                entity.Property(d => d.LunchPrice).HasPrecision(10, 2);
+                entity.Property(d => d.LunchStartTime).HasColumnType("time without time zone");
+                entity.Property(d => d.LunchEndTime).HasColumnType("time without time zone");
             });
 
             modelBuilder.Entity<DishIngredient>(entity =>
