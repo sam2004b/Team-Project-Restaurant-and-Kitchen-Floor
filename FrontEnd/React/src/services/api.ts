@@ -1265,6 +1265,46 @@ export interface PreparationTimeReportResponse {
     items: PreparationTimeReportItem[];
 }
 
+export interface PreparationAnalyticsMetrics {
+    recordCount: number;
+    sampleCount: number;
+    inProgressCount: number;
+    notStartedCount: number;
+    invalidCount: number;
+    totalDurationSeconds: number;
+    averageDurationSeconds: number | null;
+}
+
+export interface PreparationStationAnalytics {
+    stationId: number | null;
+    stationName: string;
+    metrics: PreparationAnalyticsMetrics;
+}
+
+export interface PreparationDishAnalytics {
+    dishId: number;
+    dishName: string;
+    metrics: PreparationAnalyticsMetrics;
+}
+
+export interface PreparationShiftAnalytics {
+    shift: "Day" | "Evening" | "Night";
+    metrics: PreparationAnalyticsMetrics;
+}
+
+export interface PreparationAnalyticsResponse {
+    restaurantId: number;
+    fromDate: string;
+    throughDate: string;
+    timeZoneId: string;
+    startUtc: string;
+    endUtc: string;
+    totals: PreparationAnalyticsMetrics;
+    byStation: PreparationStationAnalytics[];
+    byDish: PreparationDishAnalytics[];
+    byShift: PreparationShiftAnalytics[];
+}
+
 export interface AvailableReportResponse {
     key: string;
     name: string;
@@ -1308,5 +1348,28 @@ export function getPreparationTimeReport(fromUtc: string, toUtc: string): Promis
     return apiRequest<PreparationTimeReportResponse>(`/reports/preparation-times?${query.toString()}`, {
         cache: "no-store",
     });
+}
+
+export interface PreparationAnalyticsFilters {
+    stationId?: number;
+    dishId?: number;
+    shift?: "Day" | "Evening" | "Night";
+    unassignedOnly?: boolean;
+}
+
+export function getPreparationTimeAnalytics(
+    fromDate: string,
+    throughDate: string,
+    filters: PreparationAnalyticsFilters = {},
+): Promise<PreparationAnalyticsResponse> {
+    const query = new URLSearchParams({ fromDate, throughDate });
+    if (filters.stationId != null) query.set("stationId", String(filters.stationId));
+    if (filters.dishId != null) query.set("dishId", String(filters.dishId));
+    if (filters.shift != null) query.set("shift", filters.shift);
+    if (filters.unassignedOnly) query.set("unassignedOnly", "true");
+    return apiRequest<PreparationAnalyticsResponse>(
+        `/reports/preparation-times/analytics?${query.toString()}`,
+        { cache: "no-store" },
+    );
 }
 
