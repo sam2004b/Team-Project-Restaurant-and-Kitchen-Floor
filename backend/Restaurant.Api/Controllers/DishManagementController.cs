@@ -198,6 +198,88 @@ public sealed class DishManagementController : ControllerBase
         return Ok(ToDto(updated));
     }
 
+    /// <summary>Read the optional lunch pricing rule for a dish.</summary>
+    [HttpGet("{id:int}/lunch-pricing")]
+    public async Task<ActionResult<DishLunchPricingResponse>> GetLunchPricing(
+        int id, CancellationToken cancellationToken)
+    {
+        if (id <= 0)
+            return BadRequest(new { error = "Invalid dish ID." });
+
+        var dish = await _db.Dishes.AsNoTracking()
+            .SingleOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (dish is null)
+            return NotFound(new { error = "Dish not found." });
+
+        return Ok(ToLunchPricingResponse(dish));
+    }
+
+    /// <summary>Create/update a lunch rule, or clear it by sending all-null fields.</summary>
+    [HttpPut("{id:int}/lunch-pricing")]
+    public async Task<ActionResult<DishLunchPricingResponse>> SetLunchPricing(
+        int id, [FromBody] DishLunchPricingRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (id <= 0)
+            return BadRequest(new { error = "Invalid dish ID." });
+
+        var dish = await _db.Dishes.SingleOrDefaultAsync(
+            d => d.Id == id, cancellationToken);
+        if (dish is null)
+            return NotFound(new { error = "Dish not found." });
+
+        bool clearing = request.LunchPrice is null &&
+                        request.LunchStartTime is null &&
+                        request.LunchEndTime is null &&
+                        request.LunchDays is null;
+
+        if (clearing)
+        {
+            dish.LunchPrice = null;
+            dish.LunchStartTime = null;
+            dish.LunchEndTime = null;
+            dish.LunchDays = null;
+        }
+        else
+        {
+            if (request.LunchPrice is null || request.LunchPrice <= 0m ||
+                request.LunchPrice > 99999999.99m ||
+                decimal.Round(request.LunchPrice.Value, 2) != request.LunchPrice.Value)
+                ModelState.AddModelError("lunchPrice", "Lunch price must be positive and have at most two decimal places.");
+
+            if (request.LunchStartTime is null || request.LunchEndTime is null)
+                ModelState.AddModelError("time", "Both lunch start and end times are required.");
+
+            if (request.LunchStartTime.HasValue && request.LunchEndTime.HasValue &&
+                request.LunchEndTime.Value <= request.LunchStartTime.Value)
+                ModelState.AddModelError("lunchEndTime", "End time must be later than start time; overnight windows are not supported.");
+
+            if (request.LunchDays is null || request.LunchDays.Length == 0)
+                ModelState.AddModelError("lunchDays", "Select at least one weekday.");
+
+            if (request.LunchDays is not null &&
+                (request.LunchDays.Any(day => day < 1 || day > 7) ||
+                 request.LunchDays.Distinct().Count() != request.LunchDays.Length))
+                ModelState.AddModelError("lunchDays", "Weekdays must be unique ISO day numbers from 1 (Monday) to 7 (Sunday).");
+
+            if (!ModelState.IsValid)
+                return ValidationProblem(ModelState);
+
+            dish.LunchPrice = request.LunchPrice;
+            dish.LunchStartTime = request.LunchStartTime;
+            dish.LunchEndTime = request.LunchEndTime;
+            dish.LunchDays = request.LunchDays!.OrderBy(day => day).ToArray();
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await _menuNotifier.NotifyMenuChangedAsync(cancellationToken);
+        return Ok(ToLunchPricingResponse(dish));
+    }
+
+    private static DishLunchPricingResponse ToLunchPricingResponse(Dish dish) =>
+        new(dish.Id, dish.LunchPrice, dish.LunchStartTime,
+            dish.LunchEndTime, dish.LunchDays);
+
     private bool ValidateDishRequest(SaveDishRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
