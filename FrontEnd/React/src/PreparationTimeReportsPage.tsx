@@ -1,36 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  getDishKitchenStationAssignment,
-  getPreparationTimeReport,
-} from "./services/api";
-import type {
-  PreparationTimeReportItem,
-  PreparationTimeReportResponse,
-} from "./services/api";
+import { getPreparationTimeAnalytics } from "./services/api";
+import type { PreparationAnalyticsResponse } from "./services/api";
 import { useAuth } from "./services/AuthContext";
 import "./daily-reports.css";
 import "./preparation-time-reports.css";
 
-type DishStation = {
-  id: number;
-  name: string;
-};
-
-type PreparationReport = {
-  response: PreparationTimeReportResponse;
-  stationByDishId: Record<number, DishStation | null>;
-};
-
 type ComparisonRow = {
   key: string;
   label: string;
-  count: number;
-  completed: number;
+  recordCount: number;
+  sampleCount: number;
   averageSeconds: number | null;
 };
-
-type ShiftName = "Day" | "Evening" | "Night" | "Unknown";
 
 function localDateInputValue(date: Date): string {
   const year = date.getFullYear();
@@ -39,16 +21,12 @@ function localDateInputValue(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-function localDateBound(date: string, endOfDay: boolean): string {
-  return new Date(`${date}T${endOfDay ? "23:59:59.999" : "00:00:00"}`).toISOString();
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Could not load preparation-time data.";
 }
 
 function formatDuration(seconds: number | null): string {
-  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "—";
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "\u2014";
   const totalSeconds = Math.round(seconds);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -60,66 +38,46 @@ function formatDuration(seconds: number | null): string {
   return parts.join(" ");
 }
 
-function formatLocalTime(item: PreparationTimeReportItem): string {
-  const timestamp = item.preparationStartedAtUtc ?? item.createdAtUtc;
-  const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? "Unavailable" : date.toLocaleString();
-}
-
-function shiftForItem(item: PreparationTimeReportItem): ShiftName {
-  const timestamp = item.preparationStartedAtUtc ?? item.createdAtUtc;
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return "Unknown";
-  const hour = date.getHours();
-  if (hour >= 6 && hour < 14) return "Day";
-  if (hour >= 14 && hour < 22) return "Evening";
-  return "Night";
-}
-
-function validDuration(item: PreparationTimeReportItem): number | null {
-  return item.preparationMeasurementStatus === "Completed" &&
-    item.preparationDurationSeconds != null &&
-    Number.isFinite(item.preparationDurationSeconds) &&
-    item.preparationDurationSeconds >= 0
-    ? item.preparationDurationSeconds
-    : null;
-}
-
-function buildComparisons(
-  items: PreparationTimeReportItem[],
-  groupFor: (item: PreparationTimeReportItem) => { key: string; label: string },
-): ComparisonRow[] {
-  const groups = new Map<string, {
-    label: string;
-    count: number;
-    durations: number[];
-  }>();
-
-  items.forEach((item) => {
-    const group = groupFor(item);
-    const existing = groups.get(group.key) ?? { label: group.label, count: 0, durations: [] };
-    existing.count += 1;
-    const duration = validDuration(item);
-    if (duration != null) existing.durations.push(duration);
-    groups.set(group.key, existing);
-  });
-
-  return [...groups.entries()]
-    .map(([key, group]) => ({
-      key,
-      label: group.label,
-      count: group.count,
-      completed: group.durations.length,
-      averageSeconds: group.durations.length > 0
-        ? group.durations.reduce((sum, duration) => sum + duration, 0) / group.durations.length
-        : null,
+function stationRows(report: PreparationAnalyticsResponse): ComparisonRow[] {
+  return report.byStation
+    .map((row) => ({
+      key: row.stationId == null ? "unassigned" : `station-${row.stationId}`,
+      label: row.stationName,
+      recordCount: row.metrics.recordCount,
+      sampleCount: row.metrics.sampleCount,
+      averageSeconds: row.metrics.averageDurationSeconds,
     }))
-    .sort((first, second) => {
-      if (first.averageSeconds == null && second.averageSeconds != null) return 1;
-      if (first.averageSeconds != null && second.averageSeconds == null) return -1;
-      return (second.averageSeconds ?? 0) - (first.averageSeconds ?? 0) ||
-        first.label.localeCompare(second.label);
-    });
+    .sort((first, second) =>
+      (second.averageSeconds ?? -1) - (first.averageSeconds ?? -1) ||
+      first.label.localeCompare(second.label));
+}
+
+function dishRows(report: PreparationAnalyticsResponse): ComparisonRow[] {
+  return report.byDish
+    .map((row) => ({
+      key: `dish-${row.dishId}`,
+      label: row.dishName,
+      recordCount: row.metrics.recordCount,
+      sampleCount: row.metrics.sampleCount,
+      averageSeconds: row.metrics.averageDurationSeconds,
+    }))
+    .sort((first, second) =>
+      (second.averageSeconds ?? -1) - (first.averageSeconds ?? -1) ||
+      first.label.localeCompare(second.label));
+}
+
+function shiftRows(report: PreparationAnalyticsResponse): ComparisonRow[] {
+  const order = { Day: 0, Evening: 1, Night: 2 };
+  return report.byShift
+    .map((row) => ({
+      key: `shift-${row.shift}`,
+      label: row.shift,
+      recordCount: row.metrics.recordCount,
+      sampleCount: row.metrics.sampleCount,
+      averageSeconds: row.metrics.averageDurationSeconds,
+    }))
+    .sort((first, second) =>
+      order[first.label as keyof typeof order] - order[second.label as keyof typeof order]);
 }
 
 function ComparisonSection({ title, rows }: { title: string; rows: ComparisonRow[] }) {
@@ -146,7 +104,7 @@ function ComparisonSection({ title, rows }: { title: string; rows: ComparisonRow
                 <tr key={row.key}>
                   <th scope="row">{row.label}</th>
                   <td>{formatDuration(row.averageSeconds)}</td>
-                  <td>{row.completed} / {row.count}</td>
+                  <td>{row.sampleCount} / {row.recordCount}</td>
                   <td>
                     <span className="prep-time-bar-track">
                       <span
@@ -185,7 +143,7 @@ export default function PreparationTimeReportsPage() {
   const [stationFilter, setStationFilter] = useState("all");
   const [dishFilter, setDishFilter] = useState("all");
   const [shiftFilter, setShiftFilter] = useState("all");
-  const [report, setReport] = useState<PreparationReport | null>(null);
+  const [report, setReport] = useState<PreparationAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestVersion = useRef(0);
@@ -207,35 +165,30 @@ export default function PreparationTimeReportsPage() {
 
     setLoading(true);
     setError(null);
-    setReport(null);
     try {
-      const response = await getPreparationTimeReport(
-        localDateBound(fromDate, false),
-        localDateBound(throughDate, true),
-      );
-      if (response.restaurantId !== restaurantId || !Array.isArray(response.items)) {
-        throw new Error("The reporting API returned data for an unexpected restaurant or an invalid response.");
-      }
-
-      const dishIds = [...new Set(response.items.map((item) => item.dishId))];
-      const assignments = await Promise.all(dishIds.map(async (dishId) => ({
-        dishId,
-        assignment: await getDishKitchenStationAssignment(restaurantId, dishId),
-      })));
-      const stationByDishId: Record<number, DishStation | null> = {};
-      assignments.forEach(({ dishId, assignment }) => {
-        stationByDishId[dishId] = assignment
-          ? { id: assignment.kitchenStationId, name: assignment.stationName }
-          : null;
+      const stationId = stationFilter === "all" || stationFilter === "unassigned"
+        ? undefined
+        : Number(stationFilter);
+      const response = await getPreparationTimeAnalytics(fromDate, throughDate, {
+        stationId,
+        dishId: dishFilter === "all" ? undefined : Number(dishFilter),
+        shift: shiftFilter === "all"
+          ? undefined
+          : shiftFilter as "Day" | "Evening" | "Night",
+        unassignedOnly: stationFilter === "unassigned",
       });
-
-      if (version === requestVersion.current) setReport({ response, stationByDishId });
+      if (response.restaurantId !== restaurantId ||
+          response.fromDate !== fromDate ||
+          response.throughDate !== throughDate) {
+        throw new Error("The reporting API returned data for an unexpected restaurant or date range.");
+      }
+      if (version === requestVersion.current) setReport(response);
     } catch (caught) {
       if (version === requestVersion.current) setError(errorMessage(caught));
     } finally {
       if (version === requestVersion.current) setLoading(false);
     }
-  }, [fromDate, hasRestaurant, restaurantId, throughDate]);
+  }, [dishFilter, fromDate, hasRestaurant, restaurantId, shiftFilter, stationFilter, throughDate]);
 
   useEffect(() => {
     void loadReport();
@@ -244,61 +197,13 @@ export default function PreparationTimeReportsPage() {
     };
   }, [loadReport]);
 
-  const allItems = report?.response.items ?? [];
-  const stationOptions = useMemo(() => {
-    if (!report) return [];
-    const stations = new Map<number, string>();
-    allItems.forEach((item) => {
-      const station = report.stationByDishId[item.dishId];
-      if (station) stations.set(station.id, station.name);
-    });
-    return [...stations.entries()]
-      .map(([id, name]) => ({ id, name }))
-      .sort((first, second) => first.name.localeCompare(second.name));
-  }, [allItems, report]);
-  const dishOptions = useMemo(() => [...new Map(allItems.map((item) => [
-    item.dishId,
-    item.dishName,
-  ])).entries()]
-    .map(([id, name]) => ({ id, name }))
-    .sort((first, second) => first.name.localeCompare(second.name)), [allItems]);
-  const shiftOptions = useMemo(() => [...new Set(allItems.map(shiftForItem))]
-    .sort((first, second) => first.localeCompare(second)), [allItems]);
-  const filteredItems = useMemo(() => allItems.filter((item) => {
-    const station = report?.stationByDishId[item.dishId] ?? null;
-    return (stationFilter === "all" ||
-      (stationFilter === "unassigned" ? station === null : station?.id === Number(stationFilter))) &&
-      (dishFilter === "all" || item.dishId === Number(dishFilter)) &&
-      (shiftFilter === "all" || shiftForItem(item) === shiftFilter);
-  }), [allItems, dishFilter, report, shiftFilter, stationFilter]);
+  const visibleReport = useMemo(() =>
+    report?.fromDate === fromDate && report.throughDate === throughDate ? report : null,
+  [fromDate, report, throughDate]);
 
-  const comparisons = useMemo(() => {
-    const stationRows = buildComparisons(filteredItems, (item) => {
-      const station = report?.stationByDishId[item.dishId] ?? null;
-      return station
-        ? { key: `station-${station.id}`, label: station.name }
-        : { key: "station-unassigned", label: "Unassigned" };
-    });
-    return {
-      stationRows,
-      dishRows: buildComparisons(filteredItems, (item) => ({
-        key: `dish-${item.dishId}`,
-        label: item.dishName,
-      })),
-      shiftRows: buildComparisons(filteredItems, (item) => ({
-        key: `shift-${shiftForItem(item)}`,
-        label: shiftForItem(item),
-      })),
-    };
-  }, [filteredItems, report]);
-  const completedCount = filteredItems.filter((item) => validDuration(item) != null).length;
-  const averageSeconds = completedCount > 0
-    ? filteredItems.reduce((sum, item) => sum + (validDuration(item) ?? 0), 0) / completedCount
-    : null;
-  const inProgressCount = filteredItems.filter((item) =>
-    item.preparationMeasurementStatus === "InProgress").length;
-  const invalidCount = filteredItems.filter((item) =>
-    item.preparationMeasurementStatus === "Invalid").length;
+  const stationOptions = visibleReport?.byStation ?? [];
+  const dishOptions = visibleReport?.byDish ?? [];
+  const totals = visibleReport?.totals;
 
   function applyDateRange(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -361,27 +266,35 @@ export default function PreparationTimeReportsPage() {
               required
             />
             <button type="submit" className="secondary-button">Apply dates</button>
-            <span>Dates use this browser's local time; shifts are Day (06:00–14:00), Evening (14:00–22:00), and Night (22:00–06:00).</span>
+            <span>Dates use the restaurant's configured time zone. Shifts are Day (06:00–14:00), Evening (14:00–22:00), and Night (22:00–06:00).</span>
           </form>
 
           <section className="prep-time-filters" aria-label="Preparation time filters">
             <label htmlFor="prep-time-station">Kitchen station</label>
             <select id="prep-time-station" value={stationFilter} onChange={(event) => setStationFilter(event.target.value)}>
               <option value="all">All stations</option>
-              <option value="unassigned">Unassigned</option>
-              {stationOptions.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
+              {stationOptions.some((station) => station.stationId == null) && (
+                <option value="unassigned">Unassigned</option>
+              )}
+              {stationOptions.filter((station) => station.stationId != null).map((station) => (
+                <option key={station.stationId} value={station.stationId!}>{station.stationName}</option>
+              ))}
             </select>
 
             <label htmlFor="prep-time-dish">Dish</label>
             <select id="prep-time-dish" value={dishFilter} onChange={(event) => setDishFilter(event.target.value)}>
               <option value="all">All dishes</option>
-              {dishOptions.map((dish) => <option key={dish.id} value={dish.id}>{dish.name}</option>)}
+              {dishOptions.map((dish) => (
+                <option key={dish.dishId} value={dish.dishId}>{dish.dishName}</option>
+              ))}
             </select>
 
             <label htmlFor="prep-time-shift">Shift</label>
             <select id="prep-time-shift" value={shiftFilter} onChange={(event) => setShiftFilter(event.target.value)}>
               <option value="all">All shifts</option>
-              {shiftOptions.map((shift) => <option key={shift} value={shift}>{shift}</option>)}
+              {["Day", "Evening", "Night"].map((shift) => (
+                <option key={shift} value={shift}>{shift}</option>
+              ))}
             </select>
           </section>
 
@@ -400,77 +313,32 @@ export default function PreparationTimeReportsPage() {
             </section>
           )}
 
-          {!loading && !error && report && (
+          {!loading && !error && visibleReport && totals && (
             <>
-              {filteredItems.length === 0 ? (
+              {totals.recordCount === 0 ? (
                 <section className="daily-report-empty prep-time-empty" role="status">
-                  <strong>{allItems.length === 0 ? "No preparation records for this period." : "No records match these filters."}</strong>
-                  <p>{allItems.length === 0
-                    ? "Submitted kitchen items will appear here when the selected date range contains data."
-                    : "Change or clear a filter to compare other preparation records."}</p>
+                  <strong>No preparation records for this period.</strong>
+                  <p>Submitted kitchen items will appear here when the selected date range contains data.</p>
                 </section>
               ) : (
                 <>
                   <section className="daily-report-summary prep-time-summary" aria-label="Filtered preparation-time summary">
-                    <div><span>Matching records</span><strong>{filteredItems.length}</strong></div>
-                    <div><span>Completed measurements</span><strong>{completedCount}</strong></div>
-                    <div><span>Average completed time</span><strong>{formatDuration(averageSeconds)}</strong></div>
-                    <div><span>In progress / invalid</span><strong>{inProgressCount} / {invalidCount}</strong></div>
+                    <div><span>Matching records</span><strong>{totals.recordCount}</strong></div>
+                    <div><span>Completed measurements</span><strong>{totals.sampleCount}</strong></div>
+                    <div><span>Average completed time</span><strong>{formatDuration(totals.averageDurationSeconds)}</strong></div>
+                    <div><span>In progress / invalid</span><strong>{totals.inProgressCount} / {totals.invalidCount}</strong></div>
                   </section>
 
                   <section className="prep-time-comparisons" aria-label="Preparation time comparisons">
-                    <ComparisonSection title="By station" rows={comparisons.stationRows} />
-                    <ComparisonSection title="By dish" rows={comparisons.dishRows} />
-                    <ComparisonSection title="By shift" rows={comparisons.shiftRows} />
-                  </section>
-
-                  <section className="prep-time-details" aria-labelledby="prep-time-details-title">
-                    <div className="daily-report-section-heading">
-                      <div><p className="eyebrow">API RECORDS</p><h2 id="prep-time-details-title">Preparation details</h2></div>
-                      <span>{filteredItems.length} matching items</span>
-                    </div>
-                    <div className="prep-time-table-scroll">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th scope="col">Dish</th>
-                            <th scope="col">Station</th>
-                            <th scope="col">Shift</th>
-                            <th scope="col">Started</th>
-                            <th scope="col">Preparation time</th>
-                            <th scope="col">Measurement</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filteredItems.map((item) => {
-                            const station = report.stationByDishId[item.dishId];
-                            return (
-                              <tr key={item.orderItemId}>
-                                <th scope="row">{item.dishName}<small>Order #{item.orderId} · ×{item.quantity}</small></th>
-                                <td>{station?.name ?? "Unassigned"}</td>
-                                <td>{shiftForItem(item)}</td>
-                                <td>{formatLocalTime(item)}</td>
-                                <td>{formatDuration(validDuration(item))}</td>
-                                <td>
-                                  <span className={`prep-time-status prep-time-status-${item.preparationMeasurementStatus.toLowerCase()}`}>
-                                    {item.preparationMeasurementStatus}
-                                  </span>
-                                  {item.preparationMeasurementStatus === "Invalid" && item.preparationValidationError && (
-                                    <small className="prep-time-validation-error">{item.preparationValidationError}</small>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                    <ComparisonSection title="By station" rows={stationRows(visibleReport)} />
+                    <ComparisonSection title="By dish" rows={dishRows(visibleReport)} />
+                    <ComparisonSection title="By shift" rows={shiftRows(visibleReport)} />
                   </section>
                 </>
               )}
               <p className="daily-report-definition">
                 Only completed, valid measurements contribute to averages. Station comparisons use each dish's current station assignment;
-                shift buckets use the preparation start time (or creation time when preparation has not started) in browser local time.
+                shift buckets use restaurant-local preparation start time (or creation time for incomplete records).
               </p>
             </>
           )}
