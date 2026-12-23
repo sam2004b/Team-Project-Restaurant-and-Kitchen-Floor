@@ -9,6 +9,7 @@ import {
   getCurrentAccount,
   getMenuDishes,
   getOrderDetails,
+  getWaiterAssignedOrders,
   getWaiterOrderHistory,
   getWaiterOrderSubmissions,
   getWaiterBill,
@@ -46,6 +47,18 @@ import "./waiter-order-history.css";
 type ItemDraft = {
   quantity: string;
   specialRequest: string;
+};
+
+type ReadyDishNotification = Pick<
+  WaiterNotificationResponse,
+  "orderId" | "createdAtUtc" | "tableNumber" | "diningTableId" | "orderType"
+> & {
+  notificationId: number;
+  orderItemId: number;
+  dishName: string;
+  quantity: number;
+  preparationStatus: OrderItemDetailsResponse["preparationStatus"];
+  serviceStatus: OrderItemDetailsResponse["serviceStatus"];
 };
 
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -225,12 +238,12 @@ function WaiterOrderPage() {
   const [dishes, setDishes] = useState<MenuDishResponse[]>([]);
   const [order, setOrder] = useState<OrderDetailsResponse | null>(null);
   const [orderHistory, setOrderHistory] = useState<WaiterOrderHistoryEntry[]>([]);
-  const [notifications, setNotifications] = useState<WaiterNotificationResponse[]>([]);
+  const [notifications, setNotifications] = useState<ReadyDishNotification[]>([]);
   const [notificationLoading, setNotificationLoading] = useState(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [servingItemId, setServingItemId] = useState<number | null>(null);
-  const [readyToast, setReadyToast] = useState<WaiterNotificationResponse | null>(null);
-  const seenNotificationIds = useRef<Set<number>>(new Set());
+  const [readyToast, setReadyToast] = useState<ReadyDishNotification | null>(null);
+  const seenReadyItemIds = useRef<Set<number>>(new Set());
   const notificationFeedInitialized = useRef(false);
   const notificationRequestVersion = useRef(0);
   const servingItemLock = useRef(false);
@@ -998,21 +1011,68 @@ function WaiterOrderPage() {
     if (showLoading) setNotificationLoading(true);
     setNotificationError(null);
     try {
-      const current = await getWaiterNotifications();
+      const [orderNotifications, assignedOrders] = await Promise.all([
+        getWaiterNotifications(),
+        getWaiterAssignedOrders(),
+      ]);
       if (requestVersion !== notificationRequestVersion.current) return;
 
+      const notificationsByOrderId = new Map(
+        orderNotifications.map((notification) => [notification.orderId, notification]),
+      );
+      const orderIds = new Set(orderNotifications.map((notification) => notification.orderId));
+      assignedOrders
+        .filter((entry) => entry.status === "Open" || entry.status === "Sent")
+        .forEach((entry) => orderIds.add(entry.id));
+
+      const current = (await Promise.all([...orderIds].map(async (orderId) => {
+        const notification = notificationsByOrderId.get(orderId);
+        const orderDetails = await getOrderDetails(orderId);
+        if (orderDetails.id !== orderId) {
+          throw new Error(`The details returned for order #${orderId} did not match.`);
+        }
+
+        const readyItems = orderDetails.items.filter((item) =>
+          item.kitchenSubmissionId !== null &&
+          item.preparationStatus === "Ready");
+        if (notification && notification.readyItemCount > 0 && readyItems.length === 0) {
+          throw new Error(`No ready order items were found for order #${orderId}.`);
+        }
+        if (readyItems.some((item) => !Number.isSafeInteger(item.id) || item.id <= 0)) {
+          throw new Error(`A ready item for order #${orderId} has an invalid item ID.`);
+        }
+
+        return readyItems
+          .filter((item) => item.serviceStatus !== "Served")
+          .map((item): ReadyDishNotification => ({
+            notificationId: notification?.id ?? -item.id,
+            orderItemId: item.id,
+            orderId,
+            createdAtUtc: notification?.createdAtUtc ?? item.readyAtUtc ?? orderDetails.createdAtUtc,
+            dishName: item.dishName,
+            quantity: item.quantity,
+            tableNumber: notification?.tableNumber ??
+              tables.find((table) => table.id === orderDetails.diningTableId)?.tableNumber ?? null,
+            diningTableId: notification?.diningTableId ?? orderDetails.diningTableId,
+            orderType: notification?.orderType ?? orderDetails.orderType,
+            preparationStatus: item.preparationStatus,
+            serviceStatus: item.serviceStatus,
+          }));
+      }))).flat().sort((first, second) =>
+        Date.parse(second.createdAtUtc) - Date.parse(first.createdAtUtc));
+
+      if (requestVersion !== notificationRequestVersion.current) return;
       const newestUnseen = notificationFeedInitialized.current
         ? current.find((notification) =>
           notification.serviceStatus !== "Served" &&
-          !seenNotificationIds.current.has(notification.id))
+          !seenReadyItemIds.current.has(notification.orderItemId))
         : undefined;
-      current.forEach((notification) => seenNotificationIds.current.add(notification.id));
+      current.forEach((notification) => seenReadyItemIds.current.add(notification.orderItemId));
       notificationFeedInitialized.current = true;
       setNotifications(current);
       setReadyToast((existing) => {
-        if (existing && current.some((notification) =>
-          notification.orderItemId === existing.orderItemId &&
-          notification.serviceStatus === "Served")) {
+        if (existing && !current.some((notification) =>
+          notification.orderItemId === existing.orderItemId)) {
           return null;
         }
         return newestUnseen ?? existing;
@@ -1026,10 +1086,14 @@ function WaiterOrderPage() {
         setNotificationLoading(false);
       }
     }
-  }, []);
+  }, [tables]);
 
-  const handleMarkServed = async (notification: WaiterNotificationResponse) => {
+  const handleMarkServed = async (notification: ReadyDishNotification) => {
     if (servingItemLock.current || notification.serviceStatus === "Served") return;
+    if (!Number.isSafeInteger(notification.orderItemId) || notification.orderItemId <= 0) {
+      setNotificationError("Could not mark this dish as served because its order item ID is missing.");
+      return;
+    }
     servingItemLock.current = true;
     setServingItemId(notification.orderItemId);
     setNotificationError(null);
@@ -1639,7 +1703,7 @@ function WaiterOrderPage() {
             ) : (
               <div className="waiter-notification-list">
                 {notifications.map((notification) => (
-                  <article className={`waiter-notification${notification.serviceStatus === "Served" ? " served" : ""}`} key={notification.id}>
+                  <article className={`waiter-notification${notification.serviceStatus === "Served" ? " served" : ""}`} key={`${notification.notificationId}-${notification.orderItemId}`}>
                     <div className="waiter-notification-main">
                       <span className={`waiter-notification-status ${notification.serviceStatus === "Served" ? "served" : "ready"}`}>{notification.serviceStatus === "Served" ? "Served" : "Ready to deliver"}</span>
                       <strong>{notification.dishName}{notification.quantity > 1 ? ` × ${notification.quantity}` : ""}</strong>
@@ -2057,6 +2121,33 @@ function WaiterOrderPage() {
                                     : item.preparationStatus === "Preparing" ? "In progress"
                                     : "Completed"}
                                 </span>
+                                {item.preparationStatus === "Ready" && (
+                                  item.serviceStatus === "Served" ? (
+                                    <span className="waiter-notification-status served">Served</span>
+                                  ) : orderIsActive ? (
+                                    <button
+                                      type="button"
+                                      className="kitchen-status-button ready"
+                                      disabled={servingItemId !== null}
+                                      onClick={() => void handleMarkServed({
+                                        notificationId: -order.id,
+                                        orderItemId: item.id,
+                                        orderId: order.id,
+                                        createdAtUtc: item.readyAtUtc ?? order.createdAtUtc,
+                                        dishName: item.dishName,
+                                        quantity: item.quantity,
+                                        tableNumber: tables.find((table) =>
+                                          table.id === order.diningTableId)?.tableNumber ?? null,
+                                        diningTableId: order.diningTableId,
+                                        orderType: order.orderType,
+                                        preparationStatus: item.preparationStatus,
+                                        serviceStatus: item.serviceStatus,
+                                      })}
+                                    >
+                                      {servingItemId === item.id ? "Saving..." : "Mark served"}
+                                    </button>
+                                  ) : null
+                                )}
                               </td>
                             </tr>
                           ))}

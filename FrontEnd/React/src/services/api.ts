@@ -300,17 +300,14 @@ export interface KitchenSubmissionResponse {
 export interface WaiterNotificationResponse {
     id: number;
     orderId: number;
-    orderItemId: number;
     createdAtUtc: string;
     isRead: boolean;
     readAtUtc: string | null;
-    dishName: string;
-    quantity: number;
     tableNumber: number | null;
     diningTableId: number | null;
     orderType?: "DineIn" | "Takeaway";
-    preparationStatus: "New" | "Preparing" | "Ready";
-    serviceStatus: "Unserved" | "Served";
+    readyItemCount: number;
+    totalSubmittedItemCount: number;
 }
 
 
@@ -350,6 +347,12 @@ export interface WaiterOrderHistoryEntry {
     seatNumber?: number | null;
 }
 
+export function getWaiterAssignedOrders(): Promise<WaiterOrderHistoryEntry[]> {
+    return apiRequest<WaiterOrderHistoryEntry[]>("/waiter/orders", {
+        cache: "no-store",
+    });
+}
+
 function parseWaiterOrderStatus(status: string): WaiterOrderHistoryEntry["status"] {
     switch (status) {
         case "Open":
@@ -365,9 +368,7 @@ function parseWaiterOrderStatus(status: string): WaiterOrderHistoryEntry["status
 
 export async function getWaiterOrderHistory(): Promise<WaiterOrderHistoryEntry[]> {
     const [assignedOrders, firstPage] = await Promise.all([
-        apiRequest<WaiterOrderHistoryEntry[]>("/waiter/orders", {
-            cache: "no-store",
-        }),
+        getWaiterAssignedOrders(),
         getOrderHistoryPage({ page: 1, pageSize: 100 }),
     ]);
     const historyPages = [firstPage];
@@ -907,6 +908,21 @@ export interface DishDetailsResponse extends MenuDishResponse {
     ingredients: string[];
 }
 
+export interface DishLunchPricingResponse {
+    dishId: number;
+    lunchPrice: number | null;
+    lunchStartTime: string | null;
+    lunchEndTime: string | null;
+    lunchDays: number[] | null;
+}
+
+export interface DishLunchPricingRequest {
+    lunchPrice: number | null;
+    lunchStartTime: string | null;
+    lunchEndTime: string | null;
+    lunchDays: number[] | null;
+}
+
 export interface SaveDishRequest {
     name: string;
     price: number;
@@ -963,6 +979,19 @@ export function updateDish(
     request: SaveDishRequest,
 ): Promise<DishDetailsResponse> {
     return apiSend<DishDetailsResponse>(`/dishes/${id}`, "PUT", request);
+}
+
+export function getDishLunchPricing(id: number): Promise<DishLunchPricingResponse> {
+    return apiRequest<DishLunchPricingResponse>(`/dishes/${id}/lunch-pricing`, {
+        cache: "no-store",
+    });
+}
+
+export function updateDishLunchPricing(
+    id: number,
+    request: DishLunchPricingRequest,
+): Promise<DishLunchPricingResponse> {
+    return apiSend<DishLunchPricingResponse>(`/dishes/${id}/lunch-pricing`, "PUT", request);
 }
 
 export function updateDishAvailability(
