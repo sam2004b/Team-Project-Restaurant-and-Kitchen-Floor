@@ -242,6 +242,7 @@ public sealed class OrderComposerController : ControllerBase
         OrderWriteStatus.SeatRequired => Conflict(new { error = result.Error }),
         OrderWriteStatus.AmbiguousActiveOrders => Conflict(new { error = result.Error }),
         OrderWriteStatus.DishUnavailable => Conflict(new { error = "Dish unavailable or missing." }),
+        OrderWriteStatus.InvalidRestaurantTimeZone => Conflict(new { error = result.Error }),
         OrderWriteStatus.EmptyOrder => Conflict(new { error = "Cannot send an empty order." }),
         OrderWriteStatus.OrderNotOpen => Conflict(new { error = "Order is not active, paid, or already closed." }),
         OrderWriteStatus.OrderHasKitchenItems => Conflict(new { error = result.Error }),

@@ -272,6 +272,153 @@ public sealed class OrderDraftPersistenceServiceTests
         }
     }
 
+    private sealed class TestClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Theory]
+    // 12:00-14:00 on Monday and Sunday, in the restaurant's local time.
+    [InlineData("Asia/Tomsk", "2024-12-02T04:59:59Z", false)] // before start
+    [InlineData("Asia/Tomsk", "2024-12-02T05:00:00Z", true)]  // inclusive start
+    [InlineData("Asia/Tomsk", "2024-12-02T06:59:59Z", true)]  // before end
+    [InlineData("Asia/Tomsk", "2024-12-02T07:00:00Z", false)] // exclusive end
+    [InlineData("Asia/Tomsk", "2024-12-03T05:00:00Z", false)] // Tuesday
+    [InlineData("Asia/Tomsk", "2024-12-01T05:00:00Z", true)]  // ISO Sunday
+    [InlineData("UTC", "2024-12-02T05:00:00Z", false)]        // same instant, other zone
+    [InlineData("Europe/Berlin", "2024-07-01T10:00:00Z", true)] // DST
+    [InlineData("Europe/Berlin", "2024-12-02T10:00:00Z", false)] // winter
+    [InlineData("Pacific/Auckland", "2024-12-01T23:00:00Z", true)] // local Monday
+    public async Task AddedLineUsesRestaurantLocalLunchWindow(
+        string zoneId, string utc, bool lunchExpected)
+    {
+        var f = await CreateFixtureAsync();
+        var clock = new TestClock(DateTimeOffset.Parse(utc));
+        int itemId;
+        await using (var db = new RestaurantDbContext(f.Options))
+        {
+            (await db.Restaurants.SingleAsync()).TimeZoneId = zoneId;
+            ConfigureLunch(await db.Dishes.SingleAsync(d => d.Id == f.CarbonaraId));
+            await db.SaveChangesAsync();
+
+            var service = new OrderDraftPersistenceService(db, clock);
+            var order = await service.GetOrCreateOpenAsync(
+                f.RestaurantId, f.WaiterId, f.TableId);
+            var added = await service.AddItemAsync(
+                f.RestaurantId, f.WaiterId, order.OrderId!.Value,
+                f.CarbonaraId, 2, null);
+            Assert.Equal(OrderWriteStatus.ItemAdded, added.Status);
+            itemId = added.ItemId!.Value;
+        }
+
+        // Verify actual persisted values using a fresh context.
+        await using var saved = new RestaurantDbContext(f.Options);
+        var line = await saved.OrderItems.SingleAsync(i => i.Id == itemId);
+        Assert.Equal(lunchExpected ? 9m : 14.50m, line.UnitPriceSnapshot);
+        Assert.Equal(clock.Now.UtcDateTime, line.CreatedAtUtc);
+    }
+
+    [Fact]
+    public async Task LunchSnapshotSurvivesWindowAndMenuChangesAndIgnoresClientPrice()
+    {
+        var f = await CreateFixtureAsync();
+        var clock = new TestClock(new DateTimeOffset(2024, 12, 2, 5, 0, 0, TimeSpan.Zero));
+        int orderId;
+        int lunchItemId;
+        await using (var db = new RestaurantDbContext(f.Options))
+        {
+            var restaurant = await db.Restaurants.SingleAsync();
+            restaurant.TimeZoneId = "Asia/Tomsk";
+            var dish = await db.Dishes.SingleAsync(d => d.Id == f.CarbonaraId);
+            ConfigureLunch(dish);
+            await db.SaveChangesAsync();
+
+            var service = new OrderDraftPersistenceService(db, clock);
+            // Takeaway and dine-in share AddItemAsync. A client cannot supply
+            // price, time or restaurant through the add-line request contract.
+            orderId = (await service.CreateTakeawayAsync(f.RestaurantId, f.WaiterId))
+                .OrderId!.Value;
+            var payload = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                dishId = f.CarbonaraId, quantity = 2, reason = "Lunch",
+                unitPrice = 0.01m, unitPriceSnapshot = 0.01m,
+                createdAtUtc = "2024-12-03T05:00:00Z", restaurantId = -1
+            });
+            var request = System.Text.Json.JsonSerializer.Deserialize<
+                Restaurant.Api.Dtos.Orders.AddOrderItemRequest>(payload,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+            var added = await service.AddItemAsync(f.RestaurantId, f.WaiterId,
+                orderId, request.DishId, request.Quantity, request.SpecialRequest,
+                reason: request.Reason);
+            Assert.Equal(OrderWriteStatus.ItemAdded, added.Status);
+            lunchItemId = added.ItemId!.Value;
+
+            clock.Now = clock.Now.AddHours(2);
+            dish.Price = 20m;
+            dish.LunchPrice = 10m;
+            await db.SaveChangesAsync();
+
+            Assert.Equal(OrderWriteStatus.ItemUpdated,
+                (await service.UpdateItemAsync(f.RestaurantId, f.WaiterId,
+                    orderId, lunchItemId, 3, "extra cheese")).Status);
+            Assert.Equal(OrderWriteStatus.ItemAdded,
+                (await service.AddItemAsync(f.RestaurantId, f.WaiterId,
+                    orderId, f.CarbonaraId, 1, null)).Status);
+            Assert.Equal(OrderWriteStatus.Sent,
+                (await service.SendAsync(f.RestaurantId, f.WaiterId, orderId)).Status);
+        }
+
+        await using var saved = new RestaurantDbContext(f.Options);
+        var lines = await saved.OrderItems.AsNoTracking()
+            .Where(i => i.OrderId == orderId).OrderBy(i => i.SequenceNumber).ToListAsync();
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(lunchItemId, lines[0].Id);
+        Assert.Equal(9m, lines[0].UnitPriceSnapshot);
+        Assert.Equal(3, lines[0].Quantity);
+        Assert.Equal(20m, lines[1].UnitPriceSnapshot);
+        Assert.Equal(47m, BillTotals.CalculateSubtotal(lines));
+        var details = await new OrderDetailsQueryService(saved)
+            .GetForWaiterAsync(f.RestaurantId, f.WaiterId, orderId);
+        Assert.NotNull(details);
+        Assert.Equal(new[] { 9m, 20m }, details!.Items.Select(i => i.UnitPrice));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Not/A_TimeZone")]
+    public async Task MissingOrInvalidTimeZoneDoesNotSilentlyChargeWrongPrice(string? zoneId)
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new RestaurantDbContext(f.Options);
+        var restaurant = await db.Restaurants.SingleAsync();
+        restaurant.TimeZoneId = zoneId;
+        ConfigureLunch(await db.Dishes.SingleAsync(d => d.Id == f.CarbonaraId));
+        await db.SaveChangesAsync();
+
+        var service = new OrderDraftPersistenceService(db);
+        var order = await service.GetOrCreateOpenAsync(
+            f.RestaurantId, f.WaiterId, f.TableId);
+        var result = await service.AddItemAsync(f.RestaurantId, f.WaiterId,
+            order.OrderId!.Value, f.CarbonaraId, 1, null);
+        Assert.Equal(OrderWriteStatus.InvalidRestaurantTimeZone, result.Status);
+        Assert.Empty(await db.OrderItems.ToListAsync());
+
+        // A dish without a lunch rule does not need time zone information.
+        Assert.Equal(OrderWriteStatus.ItemAdded,
+            (await service.AddItemAsync(f.RestaurantId, f.WaiterId,
+                order.OrderId.Value, f.SoupId, 1, null)).Status);
+        Assert.Equal(8m, (await db.OrderItems.SingleAsync()).UnitPriceSnapshot);
+    }
+
+    private static void ConfigureLunch(Dish dish)
+    {
+        dish.LunchPrice = 9m;
+        dish.LunchStartTime = new TimeOnly(12, 0);
+        dish.LunchEndTime = new TimeOnly(14, 0);
+        dish.LunchDays = new[] { 1, 7 };
+    }
+
     [Fact]
     public async Task InvalidQuantityAndUnassignedWaiterAreRejected()
     {
