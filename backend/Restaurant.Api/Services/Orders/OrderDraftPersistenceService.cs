@@ -29,7 +29,8 @@ public enum OrderWriteStatus
     OrderHasKitchenItems,
     CancellationNotConfirmed,
     InvalidReason,
-    OrderCancelled
+    OrderCancelled,
+    InvalidRestaurantTimeZone
 }
 
 public sealed record OrderWriteResult(
@@ -47,8 +48,13 @@ public sealed class OrderDraftPersistenceService
 {
     private const string ActiveSeatOrderIndex = "UX_orders_one_active_per_seat";
     private readonly RestaurantDbContext _db;
+    private readonly TimeProvider _clock;
 
-    public OrderDraftPersistenceService(RestaurantDbContext db) => _db = db;
+    public OrderDraftPersistenceService(RestaurantDbContext db, TimeProvider? clock = null)
+    {
+        _db = db;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     /// <summary>
     /// Compatibility entry point for existing frontends that do not send a seat.
@@ -257,6 +263,18 @@ public sealed class OrderDraftPersistenceService
             .Select(i => (int?)i.SequenceNumber)
             .MaxAsync(ct) ?? 0) + 1;
 
+        // Use the owning restaurant's configured time zone, never the server's
+        // local time or a timestamp/price supplied by the waiter.
+        string? zoneId = dish.LunchPrice.HasValue
+            ? await _db.Restaurants.AsNoTracking()
+                .Where(r => r.Id == order.RestaurantId)
+                .Select(r => r.TimeZoneId).SingleAsync(ct)
+            : null;
+        var addedAt = _clock.GetUtcNow();
+        if (!LunchPriceSelector.TrySelect(dish, zoneId, addedAt, out var unitPrice))
+            return new(OrderWriteStatus.InvalidRestaurantTimeZone, order.Id,
+                Error: "Configure a valid restaurant time zone before ordering dishes with lunch pricing.");
+
         var item = new RestaurantOrderItem
         {
             OrderId = order.Id,
@@ -266,8 +284,8 @@ public sealed class OrderDraftPersistenceService
             SpecialRequest = string.IsNullOrWhiteSpace(specialRequest)
                 ? null : specialRequest.Trim(),
             DishNameSnapshot = dish.Name,
-            UnitPriceSnapshot = dish.Price,
-            CreatedAtUtc = DateTime.UtcNow
+            UnitPriceSnapshot = unitPrice,
+            CreatedAtUtc = addedAt.UtcDateTime
         };
 
         _db.Set<RestaurantOrderItem>().Add(item);
