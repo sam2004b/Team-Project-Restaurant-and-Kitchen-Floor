@@ -9,14 +9,17 @@ import {
   createDish,
   getAdminDishes,
   getDishDetails,
+  getDishLunchPricing,
   getDishKitchenStationAssignment,
   getKitchenStations,
   getSelectedRestaurantId,
   uploadDishImage,
   updateDishAvailability,
+  updateDishLunchPricing,
   updateDish,
 } from "./services/api";
 import type {
+  DishLunchPricingRequest,
   DishDetailsResponse,
   KitchenStationResponse,
   SaveDishRequest,
@@ -33,6 +36,11 @@ type DishFormValues = {
   isAvailable: boolean;
   ingredients: string[];
   stationId: string;
+  lunchEnabled: boolean;
+  lunchPrice: string;
+  lunchStartTime: string;
+  lunchEndTime: string;
+  lunchDays: number[];
 };
 
 type DishFormField = keyof DishFormValues;
@@ -76,6 +84,28 @@ function validateDishForm(form: DishFormValues): DishFormErrors {
     errors.ingredients = "Ingredients must not contain duplicates.";
   }
 
+  if (form.lunchEnabled) {
+    const lunchPrice = Number(form.lunchPrice);
+    if (!form.lunchPrice.trim() || !Number.isFinite(lunchPrice) || lunchPrice <= 0 || lunchPrice > 99999999.99) {
+      errors.lunchPrice = "Enter a lunch price greater than 0 and within the supported range.";
+    } else if (Number(lunchPrice.toFixed(2)) !== lunchPrice) {
+      errors.lunchPrice = "Lunch price can have at most two decimal places.";
+    }
+
+    if (!form.lunchStartTime) {
+      errors.lunchStartTime = "Lunch start time is required.";
+    }
+    if (!form.lunchEndTime) {
+      errors.lunchEndTime = "Lunch end time is required.";
+    } else if (form.lunchStartTime && form.lunchEndTime <= form.lunchStartTime) {
+      errors.lunchEndTime = "End time must be later than start time; overnight windows are not supported.";
+    }
+
+    if (form.lunchDays.length === 0) {
+      errors.lunchDays = "Select at least one weekday.";
+    }
+  }
+
   return errors;
 }
 
@@ -83,7 +113,18 @@ function mapApiFieldErrors(
   apiErrors: Record<string, string[]>,
 ): DishFormErrors {
   const mapped: DishFormErrors = {};
-  const fields: DishFormField[] = ["name", "price", "category", "description", "ingredients", "stationId"];
+  const fields: DishFormField[] = [
+    "name",
+    "price",
+    "category",
+    "description",
+    "ingredients",
+    "stationId",
+    "lunchPrice",
+    "lunchStartTime",
+    "lunchEndTime",
+    "lunchDays",
+  ];
 
   for (const [apiField, messages] of Object.entries(apiErrors)) {
     const pathSegments = apiField
@@ -91,6 +132,11 @@ function mapApiFieldErrors(
       .split(/[.[\]]/)
       .filter(Boolean);
     const normalizedField = pathSegments[pathSegments.length - 1]?.toLocaleLowerCase();
+    if (normalizedField === "time" && messages.length > 0) {
+      mapped.lunchStartTime = messages.join(" ");
+      mapped.lunchEndTime = messages.join(" ");
+      continue;
+    }
     const field = fields.find((candidate) => candidate.toLocaleLowerCase() === normalizedField);
     if (field && messages.length > 0) {
       mapped[field] = messages.join(" ");
@@ -108,9 +154,23 @@ const emptyForm: DishFormValues = {
   isAvailable: true,
   ingredients: [],
   stationId: "",
+  lunchEnabled: false,
+  lunchPrice: "",
+  lunchStartTime: "",
+  lunchEndTime: "",
+  lunchDays: [],
 };
 
 const categories = ["Pasta", "Pizza", "Soups", "Salads", "Mains", "Desserts", "Drinks", "Starters"];
+const weekdays = [
+  { value: 1, label: "Monday" },
+  { value: 2, label: "Tuesday" },
+  { value: 3, label: "Wednesday" },
+  { value: 4, label: "Thursday" },
+  { value: 5, label: "Friday" },
+  { value: 6, label: "Saturday" },
+  { value: 7, label: "Sunday" },
+];
 
 function AdminDishesPage() {
   const { account } = useAuth();
@@ -282,6 +342,7 @@ function AdminDishesPage() {
     setFieldErrors({});
     try {
       const dish = await getDishDetails(id);
+      const lunchPricing = await getDishLunchPricing(id);
       let stationId = "";
       if (restaurantId) {
         const assignment = await getDishKitchenStationAssignment(restaurantId, dish.id);
@@ -296,6 +357,14 @@ function AdminDishesPage() {
         isAvailable: dish.isAvailable,
         ingredients: dish.ingredients,
         stationId,
+        lunchEnabled: lunchPricing.lunchPrice !== null ||
+          lunchPricing.lunchStartTime !== null ||
+          lunchPricing.lunchEndTime !== null ||
+          lunchPricing.lunchDays !== null,
+        lunchPrice: lunchPricing.lunchPrice === null ? "" : String(lunchPricing.lunchPrice),
+        lunchStartTime: lunchPricing.lunchStartTime?.slice(0, 5) ?? "",
+        lunchEndTime: lunchPricing.lunchEndTime?.slice(0, 5) ?? "",
+        lunchDays: lunchPricing.lunchDays ?? [],
       });
       setIngredientDraft("");
       setSelectedImage(null);
@@ -421,6 +490,45 @@ function AdminDishesPage() {
         return;
       }
 
+      const lunchPricingRequest: DishLunchPricingRequest = form.lunchEnabled
+        ? {
+            lunchPrice: Number(form.lunchPrice),
+            lunchStartTime: form.lunchStartTime,
+            lunchEndTime: form.lunchEndTime,
+            lunchDays: form.lunchDays,
+          }
+        : {
+            lunchPrice: null,
+            lunchStartTime: null,
+            lunchEndTime: null,
+            lunchDays: null,
+          };
+
+      try {
+        await updateDishLunchPricing(saved.id, lunchPricingRequest);
+      } catch (caughtError) {
+        setEditingId(saved.id);
+        setSavedDish(saved);
+        if (caughtError instanceof ApiError) {
+          const apiFieldErrors = mapApiFieldErrors(caughtError.fieldErrors);
+          setFieldErrors(apiFieldErrors);
+          setFormError(
+            Object.keys(apiFieldErrors).length > 0
+              ? "The dish was saved, but its lunch pricing could not be saved."
+              : `The dish was saved, but its lunch pricing could not be saved: ${caughtError.message}`,
+          );
+        } else {
+          setFormError(
+            `The dish was saved, but its lunch pricing could not be saved. ${
+              caughtError instanceof Error
+                ? caughtError.message
+                : "An unexpected error occurred."
+            }`,
+          );
+        }
+        return;
+      }
+
       setSavedDish(saved);
       setSaveNotice({
         message: uploadWarning ?? `${saved.name} ${editingId === null ? "added to" : "updated in"} the restaurant menu.`,
@@ -453,12 +561,24 @@ function AdminDishesPage() {
   ) => {
     setForm((current) => ({ ...current, [key]: value }));
     setFieldErrors((current) => {
-      if (!current[key]) {
+      const shouldClearLunchErrors =
+        key === "lunchStartTime" ||
+        key === "lunchEndTime" ||
+        key === "lunchEnabled";
+      if (!current[key] && !shouldClearLunchErrors) {
         return current;
       }
 
       const next = { ...current };
       delete next[key];
+      if (shouldClearLunchErrors) {
+        delete next.lunchStartTime;
+        delete next.lunchEndTime;
+        if (key === "lunchEnabled") {
+          delete next.lunchPrice;
+          delete next.lunchDays;
+        }
+      }
       return next;
     });
     setFormError(null);
@@ -613,6 +733,111 @@ function AdminDishesPage() {
                       </span>
                     )}
                   </label>
+
+                  <section className="admin-lunch-pricing" aria-labelledby="admin-lunch-pricing-title">
+                    <div className="admin-lunch-pricing-heading">
+                      <div>
+                        <strong id="admin-lunch-pricing-title">Lunch price</strong>
+                        <p>Set an alternate price for selected days and hours using restaurant local time.</p>
+                      </div>
+                      <label className="admin-lunch-toggle">
+                        <input
+                          type="checkbox"
+                          checked={form.lunchEnabled}
+                          disabled={saving}
+                          onChange={(event) => updateForm("lunchEnabled", event.target.checked)}
+                        />
+                        <span>Enable lunch pricing</span>
+                      </label>
+                    </div>
+                    {form.lunchEnabled ? (
+                      <div className="admin-lunch-pricing-fields">
+                        <label>
+                            Alternate price (₽) <span aria-hidden="true">*</span>
+                            <input
+                              type="number"
+                              step="any"
+                              disabled={saving}
+                              value={form.lunchPrice}
+                              aria-required="true"
+                              aria-invalid={Boolean(fieldErrors.lunchPrice)}
+                              aria-describedby={fieldErrors.lunchPrice ? "dish-lunch-price-error" : undefined}
+                              onChange={(event) => updateForm("lunchPrice", event.target.value)}
+                              placeholder="0.00"
+                            />
+                            {fieldErrors.lunchPrice && (
+                              <span id="dish-lunch-price-error" className="admin-field-error">{fieldErrors.lunchPrice}</span>
+                            )}
+                        </label>
+                        <div className="admin-form-row">
+                          <label>
+                            Start time <span aria-hidden="true">*</span>
+                            <input
+                              type="time"
+                              disabled={saving}
+                              value={form.lunchStartTime}
+                              aria-required="true"
+                              aria-invalid={Boolean(fieldErrors.lunchStartTime)}
+                              aria-describedby={fieldErrors.lunchStartTime ? "dish-lunch-start-error" : undefined}
+                              onChange={(event) => updateForm("lunchStartTime", event.target.value)}
+                            />
+                            {fieldErrors.lunchStartTime && (
+                              <span id="dish-lunch-start-error" className="admin-field-error">{fieldErrors.lunchStartTime}</span>
+                            )}
+                          </label>
+                          <label>
+                            End time <span aria-hidden="true">*</span>
+                            <input
+                              type="time"
+                              disabled={saving}
+                              value={form.lunchEndTime}
+                              aria-required="true"
+                              aria-invalid={Boolean(fieldErrors.lunchEndTime)}
+                              aria-describedby={fieldErrors.lunchEndTime ? "dish-lunch-end-error" : undefined}
+                              onChange={(event) => updateForm("lunchEndTime", event.target.value)}
+                            />
+                            {fieldErrors.lunchEndTime && (
+                              <span id="dish-lunch-end-error" className="admin-field-error">{fieldErrors.lunchEndTime}</span>
+                            )}
+                          </label>
+                        </div>
+                        <fieldset
+                          className="admin-lunch-weekdays"
+                          aria-required="true"
+                          aria-invalid={Boolean(fieldErrors.lunchDays)}
+                          aria-describedby={fieldErrors.lunchDays ? "dish-lunch-days-error" : undefined}
+                        >
+                          <legend>Weekdays <span aria-hidden="true">*</span></legend>
+                          <div className="admin-lunch-weekday-options">
+                            {weekdays.map((day) => (
+                              <label key={day.value}>
+                                <input
+                                  type="checkbox"
+                                  disabled={saving}
+                                  checked={form.lunchDays.includes(day.value)}
+                                  onChange={(event) => updateForm(
+                                    "lunchDays",
+                                    event.target.checked
+                                      ? [...form.lunchDays, day.value].sort((a, b) => a - b)
+                                      : form.lunchDays.filter((selectedDay) => selectedDay !== day.value),
+                                  )}
+                                />
+                                <span>{day.label}</span>
+                              </label>
+                            ))}
+                          </div>
+                          {fieldErrors.lunchDays && (
+                            <span id="dish-lunch-days-error" className="admin-field-error" role="alert">{fieldErrors.lunchDays}</span>
+                          )}
+                        </fieldset>
+                      </div>
+                    ) : (
+                      <p className="admin-lunch-clear-hint">
+                        Lunch pricing is off. Saving will remove any existing lunch rule.
+                      </p>
+                    )}
+                  </section>
+
                   <label>
                     Description
                     <textarea
