@@ -28,7 +28,17 @@ function dateLabel(value: string | null | undefined): string {
 
 function money(amount: number | null | undefined, currency?: string | null): string {
   if (amount == null) return "Not billed";
-  return `${amount.toFixed(2)} ${currency || ""}`.trim();
+  if (!currency) return amount.toFixed(2);
+  try {
+    return new Intl.NumberFormat("ru-RU", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${currency}`;
+  }
 }
 
 function preparationDuration(seconds: number | null): string {
@@ -193,6 +203,9 @@ export default function AdminOrderHistoryPage() {
     setPage(1);
   }
 
+  const detailsCurrencyCode = details?.bill?.currencyCode
+    ?? result?.items.find((entry) => entry.id === details?.id)?.currencyCode;
+
   return (
     <main className="page admin-page staff-page admin-order-history-page">
       <header className="admin-header">
@@ -307,7 +320,11 @@ export default function AdminOrderHistoryPage() {
                 {details.items.length === 0 ? <p className="staff-help">No surviving item lines. Check the audit timeline for previous changes.</p> : details.items.map((item) => (
                   <div key={item.id} className="admin-history-dish">
                     <div><strong>{item.dishName}</strong><small>× {item.quantity}{item.specialRequest ? ` · ${item.specialRequest}` : ""}</small></div>
-                    <div><span>{money(item.lineTotal)}</span><small>{item.serviceStatus} · {item.preparationStatus}</small></div>
+                    <div>
+                      <span>Unit price: {money(item.unitPriceSnapshot, detailsCurrencyCode)}</span>
+                      <strong>Line total: {money(item.lineTotal, detailsCurrencyCode)}</strong>
+                      <small>{item.serviceStatus} · {item.preparationStatus}</small>
+                    </div>
                   </div>
                 ))}
               </div>
