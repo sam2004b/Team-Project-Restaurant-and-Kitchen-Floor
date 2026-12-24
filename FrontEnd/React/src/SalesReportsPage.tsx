@@ -3,8 +3,9 @@ import { Link } from "react-router-dom";
 import {
   getSelectedRestaurantId,
   getSalesPerformance,
+  getLunchRevenue,
 } from "./services/api";
-import type { SalesPerformanceResponse } from "./services/api";
+import type { LunchRevenueResponse, SalesPerformanceResponse } from "./services/api";
 import { useAuth } from "./services/AuthContext";
 import "./daily-reports.css";
 
@@ -43,6 +44,7 @@ export default function SalesReportsPage() {
   const [fromDate, setFromDate] = useState(() => localDateInputValue(addDays(today, -6)));
   const [throughDate, setThroughDate] = useState(() => localDateInputValue(today));
   const [report, setReport] = useState<SalesPerformanceResponse | null>(null);
+  const [lunchReport, setLunchReport] = useState<LunchRevenueResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestVersion = useRef(0);
@@ -65,11 +67,23 @@ export default function SalesReportsPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await getSalesPerformance(fromDate, throughDate);
+      const [response, lunchResponse] = await Promise.all([
+        getSalesPerformance(fromDate, throughDate),
+        getLunchRevenue(fromDate, throughDate),
+      ]);
       if (response.fromDate !== fromDate || response.throughDate !== throughDate) {
         throw new Error("The reporting API returned results for a different date range.");
       }
-      if (version === requestVersion.current) setReport(response);
+      if (lunchResponse.fromDate !== fromDate || lunchResponse.throughDate !== throughDate) {
+        throw new Error("The lunch reporting API returned results for a different date range.");
+      }
+      if (response.timeZoneId !== lunchResponse.timeZoneId) {
+        throw new Error("The reporting APIs returned inconsistent restaurant time zones.");
+      }
+      if (version === requestVersion.current) {
+        setReport(response);
+        setLunchReport(lunchResponse);
+      }
     } catch (caught) {
       if (version === requestVersion.current) setError(errorMessage(caught));
     } finally {
@@ -79,6 +93,10 @@ export default function SalesReportsPage() {
 
   const visibleReport = report?.fromDate === fromDate && report.throughDate === throughDate
     ? report
+    : null;
+  const visibleLunchReport = lunchReport?.fromDate === fromDate &&
+    lunchReport.throughDate === throughDate
+    ? lunchReport
     : null;
   useEffect(() => {
     void loadReport();
@@ -179,6 +197,11 @@ export default function SalesReportsPage() {
                   <strong>Best-selling dishes</strong>
                   <small>Ranked by completed dish sales</small>
                 </a>
+                <a className="sales-report-nav-card" href="#lunch-revenue">
+                  <span>Pricing</span>
+                  <strong>Lunch &amp; regular revenue</strong>
+                  <small>Compare completed sales by price type</small>
+                </a>
                 <a className="sales-report-nav-card" href="#sales-reconciliation">
                   <span>Revenue</span>
                   <strong>Sales reconciliation</strong>
@@ -228,6 +251,54 @@ export default function SalesReportsPage() {
                         ))}</ul>}
                   </div>
                 </div>
+              </section>
+
+              <section id="lunch-revenue" className="daily-report-revenue lunch-revenue-section">
+                <div className="daily-report-section-heading">
+                  <div><p className="eyebrow">PRICING BREAKDOWN</p><h2>Lunch and regular revenue</h2></div>
+                  <span>{visibleLunchReport?.timeZoneId ?? visibleReport.timeZoneId}</span>
+                </div>
+                {visibleLunchReport?.revenueByCurrency.length === 0 ? (
+                  <p className="daily-report-no-revenue">No lunch or regular revenue recorded for this period.</p>
+                ) : (
+                  <div className="lunch-revenue-grid">
+                    {visibleLunchReport?.revenueByCurrency.map((item) => (
+                      <article className="lunch-currency-card" key={item.currencyCode}>
+                        <div className="lunch-currency-heading">
+                          <div>
+                            <span>Currency</span>
+                            <strong>{item.currencyCode}</strong>
+                          </div>
+                          <div>
+                            <span>Net total</span>
+                            <strong>{formatAmount(item.totalRevenue, item.currencyCode)}</strong>
+                          </div>
+                        </div>
+                        <div className="lunch-revenue-breakdown">
+                          <div>
+                            <span>Lunch</span>
+                            <strong>{formatAmount(item.lunchRevenue, item.currencyCode)}</strong>
+                            <small>{formatAmount(item.lunchGrossSales, item.currencyCode)} gross sales</small>
+                          </div>
+                          <div>
+                            <span>Regular</span>
+                            <strong>{formatAmount(item.nonLunchRevenue, item.currencyCode)}</strong>
+                            <small>{formatAmount(item.nonLunchGrossSales, item.currencyCode)} gross sales</small>
+                          </div>
+                          <div>
+                            <span>Unclassified</span>
+                            <strong>{formatAmount(item.unclassifiedRevenue, item.currencyCode)}</strong>
+                            <small>{formatAmount(item.unclassifiedGrossSales, item.currencyCode)} gross sales</small>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+                <p className="daily-report-definition">
+                  Net revenue is allocated across lunch, regular and unclassified historical sales.
+                  Gross sales show recorded dish values separately and are not reduced by refunds.
+                </p>
               </section>
 
               <section id="best-selling-dishes" className="daily-report-revenue sales-dishes-section">

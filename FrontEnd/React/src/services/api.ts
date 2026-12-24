@@ -1257,6 +1257,24 @@ export interface SalesPerformanceResponse {
     bestSellingDishes: RankedDishSalesResponse[];
 }
 
+export interface LunchRevenueByCurrency {
+    currencyCode: string;
+    lunchRevenue: number;
+    nonLunchRevenue: number;
+    unclassifiedRevenue: number;
+    totalRevenue: number;
+    lunchGrossSales: number;
+    nonLunchGrossSales: number;
+    unclassifiedGrossSales: number;
+}
+
+export interface LunchRevenueResponse {
+    fromDate: string;
+    throughDate: string;
+    timeZoneId: string;
+    revenueByCurrency: LunchRevenueByCurrency[];
+}
+
 export interface BestSellingDishesResponse {
     fromDate: string;
     throughDate: string;
@@ -1361,6 +1379,13 @@ export function getAvailableReports(): Promise<AvailableReportResponse[]> {
 export function getSalesPerformance(fromDate: string, throughDate: string): Promise<SalesPerformanceResponse> {
     const query = new URLSearchParams({ fromDate, throughDate });
     return apiRequest<SalesPerformanceResponse>(`/reports/performance?${query.toString()}`, {
+        cache: "no-store",
+    });
+}
+
+export function getLunchRevenue(fromDate: string, throughDate: string): Promise<LunchRevenueResponse> {
+    const query = new URLSearchParams({ fromDate, throughDate });
+    return apiRequest<LunchRevenueResponse>(`/reports/lunch-revenue?${query.toString()}`, {
         cache: "no-store",
     });
 }
