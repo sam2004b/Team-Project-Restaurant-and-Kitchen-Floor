@@ -136,6 +136,12 @@ public sealed class SalesReportingIntegrationTests
             Entry(laterBill, member, 10m, Midnight.AddMinutes(-1)),
             Entry(laterBill, member, 20m, Midnight.AddMinutes(1)));
         await db.SaveChangesAsync();
+
+        // Menu prices may change later; historical sales remain based on the
+        // unit prices captured on each order item.
+        foreach (var dish in dishes)
+            dish.Price = 999m;
+        await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
 
         var report = await db.ReadSalesReportAsync(first.Id, Day, Day);
