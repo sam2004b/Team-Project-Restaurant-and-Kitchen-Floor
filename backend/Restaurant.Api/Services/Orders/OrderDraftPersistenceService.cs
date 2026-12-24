@@ -271,7 +271,7 @@ public sealed class OrderDraftPersistenceService
                 .Select(r => r.TimeZoneId).SingleAsync(ct)
             : null;
         var addedAt = _clock.GetUtcNow();
-        if (!LunchPriceSelector.TrySelect(dish, zoneId, addedAt, out var unitPrice))
+        if (!LunchPriceSelector.TrySelect(dish, zoneId, addedAt, out var unitPrice, out var isLunchPrice))
             return new(OrderWriteStatus.InvalidRestaurantTimeZone, order.Id,
                 Error: "Configure a valid restaurant time zone before ordering dishes with lunch pricing.");
 
@@ -285,6 +285,7 @@ public sealed class OrderDraftPersistenceService
                 ? null : specialRequest.Trim(),
             DishNameSnapshot = dish.Name,
             UnitPriceSnapshot = unitPrice,
+            IsLunchPriceSnapshot = isLunchPrice,
             CreatedAtUtc = addedAt.UtcDateTime
         };
 

@@ -10,9 +10,15 @@ public static class LunchPriceSelector
     /// restaurant has no valid time zone. Unconfigured dishes use regular price.
     /// </summary>
     public static bool TrySelect(
-        Dish dish, string? timeZoneId, DateTimeOffset addedAt, out decimal unitPrice)
+        Dish dish, string? timeZoneId, DateTimeOffset addedAt, out decimal unitPrice) =>
+        TrySelect(dish, timeZoneId, addedAt, out unitPrice, out _);
+
+    public static bool TrySelect(
+        Dish dish, string? timeZoneId, DateTimeOffset addedAt,
+        out decimal unitPrice, out bool isLunchPrice)
     {
         unitPrice = dish.Price;
+        isLunchPrice = false;
         if (dish.LunchPrice is not decimal lunchPrice ||
             dish.LunchStartTime is not TimeOnly start ||
             dish.LunchEndTime is not TimeOnly end ||
@@ -42,7 +48,10 @@ public static class LunchPriceSelector
         var localTime = TimeOnly.FromDateTime(local.DateTime);
 
         if (days.Contains(isoDay) && localTime >= start && localTime < end)
+        {
             unitPrice = lunchPrice;
+            isLunchPrice = true;
+        }
 
         return true;
     }
