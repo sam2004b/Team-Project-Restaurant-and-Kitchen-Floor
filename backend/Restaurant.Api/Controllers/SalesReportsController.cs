@@ -23,7 +23,9 @@ public sealed class SalesReportsController(RestaurantDbContext db) : ControllerB
             new AvailableReport("performance", "Sales and revenue performance",
                 "/reports/performance?fromDate=YYYY-MM-DD&throughDate=YYYY-MM-DD"),
             new AvailableReport("best-selling-dishes", "Best-selling dishes",
-                "/reports/best-selling-dishes?fromDate=YYYY-MM-DD&throughDate=YYYY-MM-DD")
+                "/reports/best-selling-dishes?fromDate=YYYY-MM-DD&throughDate=YYYY-MM-DD"),
+            new AvailableReport("lunch-revenue", "Lunch versus non-lunch revenue",
+                "/reports/lunch-revenue?fromDate=YYYY-MM-DD&throughDate=YYYY-MM-DD")
         });
     }
 
@@ -69,6 +71,42 @@ public sealed class SalesReportsController(RestaurantDbContext db) : ControllerB
             report.CompletedRevenueByCurrency,
             report.OrderCount,
             RankDishes(report.Dishes)));
+    }
+
+    [HttpGet("lunch-revenue")]
+    public async Task<IActionResult> LunchRevenue(
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? throughDate,
+        CancellationToken ct = default)
+    {
+        var validation = ValidatePeriod(fromDate, throughDate);
+        if (validation is not null) return validation;
+
+        var restaurantId = int.Parse(User.FindFirstValue(StaffSessionClaims.RestaurantId)!);
+        // Keep the time zone, line weights and payment entries on one snapshot.
+        await using var tx = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct)
+            : null;
+        var restaurant = await db.Restaurants.AsNoTracking()
+            .SingleOrDefaultAsync(r => r.Id == restaurantId, ct);
+        if (restaurant is null) return NotFound(new { error = "Restaurant not found." });
+        if (string.IsNullOrWhiteSpace(restaurant.TimeZoneId))
+            return Conflict(new { error = "Configure the restaurant time zone before requesting sales reports." });
+
+        TimeZoneInfo zone;
+        try
+        {
+            zone = TimeZoneInfo.FindSystemTimeZoneById(restaurant.TimeZoneId);
+        }
+        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException)
+        {
+            return Conflict(new { error = "The restaurant has an invalid time zone configuration." });
+        }
+
+        var report = await db.ReadLunchRevenueAsync(restaurantId,
+            fromDate!.Value, throughDate!.Value, zone, ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+        return Ok(report);
     }
 
     private IActionResult? ValidatePeriod(DateOnly? fromDate, DateOnly? throughDate)
