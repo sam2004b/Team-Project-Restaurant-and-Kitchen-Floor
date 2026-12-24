@@ -316,6 +316,7 @@ public sealed class OrderDraftPersistenceServiceTests
         await using var saved = new RestaurantDbContext(f.Options);
         var line = await saved.OrderItems.SingleAsync(i => i.Id == itemId);
         Assert.Equal(lunchExpected ? 9m : 14.50m, line.UnitPriceSnapshot);
+        Assert.Equal((bool?)lunchExpected, line.IsLunchPriceSnapshot);
         Assert.Equal(clock.Now.UtcDateTime, line.CreatedAtUtc);
     }
 
@@ -375,8 +376,10 @@ public sealed class OrderDraftPersistenceServiceTests
         Assert.Equal(2, lines.Count);
         Assert.Equal(lunchItemId, lines[0].Id);
         Assert.Equal(9m, lines[0].UnitPriceSnapshot);
+        Assert.Equal((bool?)true, lines[0].IsLunchPriceSnapshot);
         Assert.Equal(3, lines[0].Quantity);
         Assert.Equal(20m, lines[1].UnitPriceSnapshot);
+        Assert.Equal((bool?)false, lines[1].IsLunchPriceSnapshot);
         Assert.Equal(47m, BillTotals.CalculateSubtotal(lines));
         var details = await new OrderDetailsQueryService(saved)
             .GetForWaiterAsync(f.RestaurantId, f.WaiterId, orderId);

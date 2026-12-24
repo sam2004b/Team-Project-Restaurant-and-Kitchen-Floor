@@ -114,6 +114,33 @@ public sealed class SalesReportsControllerTests
         Assert.IsType<ConflictObjectResult>(result);
     }
 
+    [Fact]
+    public async Task LunchReportValidatesDateRangeAndReturnsEmptyReport()
+    {
+        await using var db = CreateDb();
+        var restaurant = new RestaurantAccount
+        {
+            Name = "Lunch report restaurant", Address = "Test address", TimeZoneId = "Asia/Tomsk"
+        };
+        db.Restaurants.Add(restaurant);
+        await db.SaveChangesAsync();
+        var controller = CreateController(db, restaurant.Id);
+        var day = new DateOnly(2026, 12, 4);
+
+        Assert.IsType<BadRequestObjectResult>(await controller.LunchRevenue(day, null));
+        Assert.IsType<BadRequestObjectResult>(await controller.LunchRevenue(day, day.AddDays(-1)));
+        var ok = Assert.IsType<OkObjectResult>(await controller.LunchRevenue(day, day));
+        var response = Assert.IsType<LunchRevenueReport>(ok.Value);
+        Assert.Empty(response.RevenueByCurrency);
+        Assert.Equal("Asia/Tomsk", response.TimeZoneId);
+
+        restaurant.TimeZoneId = "Invalid/Zone";
+        await db.SaveChangesAsync();
+        Assert.IsType<ConflictObjectResult>(await controller.LunchRevenue(day, day));
+        var unauthorized = CreateController(db, 0);
+        Assert.IsType<UnauthorizedResult>(await unauthorized.LunchRevenue(day, day));
+    }
+
     private static RestaurantDbContext CreateDb()
     {
         var options = new DbContextOptionsBuilder<RestaurantDbContext>()

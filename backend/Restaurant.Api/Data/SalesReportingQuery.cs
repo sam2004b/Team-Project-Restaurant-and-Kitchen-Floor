@@ -18,7 +18,7 @@ public static class SalesReportingQuery
     // The existing billing workflow sets Closed and PaidAtUtc only on full payment.
     // Verify that the bill also has sufficient recorded gross payments by settlement.
     // Refunds are separate cash events; no per-dish refund allocation exists.
-    private static IQueryable<Bill> SettledBills(RestaurantDbContext db, int restaurantId,
+    internal static IQueryable<Bill> SettledBills(RestaurantDbContext db, int restaurantId,
         DateTime endUtc) => db.Bills.AsNoTracking().Where(b =>
             b.RestaurantId == restaurantId && b.Order.RestaurantId == restaurantId &&
             b.Order.Status == RestaurantOrderStates.Closed && b.Order.PaidAtUtc.HasValue &&
