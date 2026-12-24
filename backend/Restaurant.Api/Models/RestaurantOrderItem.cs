@@ -35,5 +35,7 @@ public sealed class RestaurantOrderItem
     // Snapshots preserve preparation and pricing details if the menu changes.
     public string DishNameSnapshot { get; set; } = string.Empty;
     public decimal UnitPriceSnapshot { get; set; }
+    // Null for historical lines whose pricing mode was never recorded.
+    public bool? IsLunchPriceSnapshot { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
