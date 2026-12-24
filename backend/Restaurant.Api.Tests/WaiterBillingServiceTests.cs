@@ -201,6 +201,33 @@ public sealed class WaiterBillingServiceTests
     }
 
     [Fact]
+    public async Task BillReprintKeepsOrderPriceSnapshotAfterMenuPriceChanges()
+    {
+        var f = await CreateFixtureAsync();
+        await using var db = new RestaurantDbContext(f.Options);
+        var item = await db.OrderItems.SingleAsync(i => i.Id == f.ItemId);
+        var dish = await db.Dishes.SingleAsync(d => d.Id == item.DishId);
+
+        // The menu price changes after the order line captured its agreed price.
+        dish.Price = 99m;
+        await db.SaveChangesAsync();
+
+        var service = new WaiterBillingService(db);
+        var created = await service.CreateBillAsync(
+            f.RestaurantId, f.WaiterId, f.OrderId, "USD");
+        var reprinted = await service.GetBillAsync(
+            f.RestaurantId, f.WaiterId, f.OrderId);
+
+        Assert.Equal(BillingOperationStatus.Success, created.Status);
+        Assert.Equal(BillingOperationStatus.Success, reprinted.Status);
+        Assert.Equal(20m, created.Bill!.SubtotalAmount);
+        Assert.Equal(20m, reprinted.Bill!.TotalAmount);
+        var line = Assert.Single(reprinted.Bill.Items);
+        Assert.Equal(10m, line.UnitPrice);
+        Assert.Equal(20m, line.LineTotal);
+    }
+
+    [Fact]
     public async Task PaymentIsIdempotentAndClosesOrderWhenFullyPaid()
     {
         var f = await CreateFixtureAsync();
