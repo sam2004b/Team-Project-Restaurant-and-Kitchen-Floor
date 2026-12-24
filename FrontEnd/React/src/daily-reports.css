@@ -215,9 +215,81 @@
 
 .sales-report-navigation {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 18px;
+}
+
+.lunch-revenue-section {
+  margin-top: 18px;
+}
+
+.lunch-revenue-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding-top: 16px;
+}
+
+.lunch-currency-card {
+  border: 1px solid #edf2ee;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.lunch-currency-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #edf2ee;
+  background: #f8faf8;
+}
+
+.lunch-currency-heading div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lunch-currency-heading div:last-child {
+  text-align: right;
+}
+
+.lunch-currency-heading span,
+.lunch-revenue-breakdown span,
+.lunch-revenue-breakdown small {
+  color: #708177;
+  font-size: 12px;
+}
+
+.lunch-currency-heading strong {
+  color: #173e2e;
+  font-size: 16px;
+}
+
+.lunch-revenue-breakdown {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.lunch-revenue-breakdown > div {
+  display: flex;
+  min-height: 104px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 12px;
+  border-right: 1px solid #edf2ee;
+}
+
+.lunch-revenue-breakdown > div:last-child {
+  border-right: 0;
+}
+
+.lunch-revenue-breakdown strong {
+  color: #214332;
+  font-size: 14px;
 }
 
 .sales-report-nav-card {
@@ -343,6 +415,16 @@
   font-weight: 800;
 }
 
+@media (max-width: 1100px) {
+  .sales-report-navigation {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lunch-revenue-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 760px) {
   .daily-reports-page {
     padding: 20px 14px 40px;
@@ -370,7 +452,22 @@
 
   .sales-report-date-filter,
   .sales-report-navigation,
-  .sales-revenue-grid {
+  .sales-revenue-grid,
+  .lunch-revenue-grid {
     grid-template-columns: 1fr;
+  }
+
+  .lunch-revenue-breakdown {
+    grid-template-columns: 1fr;
+  }
+
+  .lunch-revenue-breakdown > div {
+    min-height: auto;
+    border-right: 0;
+    border-bottom: 1px solid #edf2ee;
+  }
+
+  .lunch-revenue-breakdown > div:last-child {
+    border-bottom: 0;
   }
 }
