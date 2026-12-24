@@ -881,6 +881,9 @@ namespace Restaurant.Api.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<bool?>("IsLunchPriceSnapshot")
+                        .HasColumnType("boolean");
+
                     b.Property<int?>("KitchenSubmissionId")
                         .HasColumnType("integer");
 
